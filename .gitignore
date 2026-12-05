@@ -1,0 +1,13 @@
+.gradle/
+build/
+app/build/
+local.properties
+app/google-services.json
+keystore.properties
+*.keystore
+*.jks
+repomix-output.xml
+ANDROID_SETUP_NOTES.md
+PROJECT_MANUAL.md
+*.bak*
+.DS_Store

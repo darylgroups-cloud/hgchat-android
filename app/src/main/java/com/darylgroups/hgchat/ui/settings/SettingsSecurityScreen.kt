@@ -1,0 +1,675 @@
+package com.darylgroups.hgchat.ui.settings
+
+import androidx.activity.compose.BackHandler
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import com.darylgroups.hgchat.data.api.AccountSecurityBundle
+import com.darylgroups.hgchat.data.api.HgApiClient
+import com.darylgroups.hgchat.security.EncryptedTokenStore
+import com.darylgroups.hgchat.ui.theme.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsSecurityScreen(
+    apiClient: HgApiClient,
+    onBack: () -> Unit,
+    onRequestPermissions: () -> Unit,
+    onLogout: () -> Unit
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val store = remember { EncryptedTokenStore(context) }
+
+    var bundle by remember { mutableStateOf<AccountSecurityBundle?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var notice by remember { mutableStateOf("") }
+    var showLogoutConfirm by remember { mutableStateOf(false) }
+
+    var biometricEnabled by remember { mutableStateOf(store.isBiometricLockEnabled()) }
+    var pinCode by remember { mutableStateOf(store.getLockPin()) }
+    var gpsEnabled by remember { mutableStateOf(store.isGpsShareEnabled()) }
+
+    var retentionDays by remember { mutableIntStateOf(29) }
+    var whoCanMessage by remember { mutableStateOf("everyone") }
+    var whoCanCall by remember { mutableStateOf("everyone") }
+    var hideOnline by remember { mutableStateOf(false) }
+
+    var totpSecret by remember { mutableStateOf("") }
+    var totpVerifyInput by remember { mutableStateOf("") }
+
+    BackHandler(onBack = onBack)
+
+    fun reloadBundle() {
+        scope.launch {
+            val loaded = apiClient.fetchAccountSecurityBundle()
+            if (loaded != null) {
+                bundle = loaded
+                retentionDays = loaded.retentionDays
+                whoCanMessage = loaded.whoCanMessage
+                whoCanCall = loaded.whoCanCall
+                hideOnline = loaded.hideOnlineStatus
+            }
+            loading = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        reloadBundle()
+    }
+
+    LaunchedEffect(notice) {
+        if (notice.isNotEmpty()) {
+            delay(3400L)
+            notice = ""
+        }
+    }
+
+    fun authenticateBiometricToToggle(targetState: Boolean) {
+        if (!targetState) {
+            biometricEnabled = false
+            store.setBiometricLockEnabled(false)
+            notice = "Đã tắt khóa vân tay / sinh trắc học"
+            return
+        }
+        val bm = BiometricManager.from(context)
+        val canAuth = bm.canAuthenticate(
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK
+        )
+        if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
+            notice = "Thiết bị chưa đăng ký vân tay hoặc khuôn mặt trong Cài đặt Android"
+            return
+        }
+        val activity = context as? FragmentActivity
+        if (activity == null) {
+            notice = "Không thể mở hộp thoại xác thực vân tay trên màn hình này"
+            return
+        }
+        val prompt = BiometricPrompt(
+            activity,
+            ContextCompat.getMainExecutor(context),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    biometricEnabled = true
+                    store.setBiometricLockEnabled(true)
+                    notice = "Đã bật khóa vân tay bảo vệ HG CHAT"
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    notice = "Chưa bật khóa vân tay: $errString"
+                }
+            }
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Xác nhận vân tay")
+            .setSubtitle("Chạm cảm biến vân tay để bật khóa ứng dụng HG CHAT")
+            .setNegativeButtonText("Hủy")
+            .build()
+        prompt.authenticate(info)
+    }
+
+    Scaffold(
+        containerColor = HgBgDark,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = HgSurfaceDark),
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Quay lại", tint = HgTextPrimary)
+                    }
+                },
+                title = {
+                    Text("Cài đặt & Bảo mật", color = HgTextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(HgAmbientBgBrush)
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            if (notice.isNotEmpty()) {
+                Surface(
+                    color = HgPrimarySky.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = notice,
+                        color = HgPrimarySky,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                    )
+                }
+            }
+
+            Surface(
+                color = HgSurfaceDark,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, HgCardBorderBrush),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .background(HgGlassTopBrush)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(HgPrimarySky.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Fingerprint, contentDescription = null, tint = HgPrimarySky, modifier = Modifier.size(19.dp))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text("Khóa ứng dụng & Sinh trắc học", color = HgTextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Khóa vân tay / Khuôn mặt", color = HgTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text("Yêu cầu vân tay mỗi khi mở lại HG CHAT", color = HgTextMuted, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = biometricEnabled,
+                            onCheckedChange = { authenticateBiometricToToggle(it) }
+                        )
+                    }
+                    HorizontalDivider(color = HgBorderSubtle)
+                    Text("Mã PIN bảo vệ 6 chữ số (dự phòng khi không dùng vân tay)", color = HgTextMuted, fontSize = 12.sp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = pinCode,
+                            onValueChange = { pinCode = it.filter { c -> c.isDigit() }.take(6) },
+                            placeholder = { Text("Nhập 6 số", color = HgTextMuted) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = HgBgDark,
+                                unfocusedContainerColor = HgBgDark,
+                                focusedBorderColor = HgPrimarySky,
+                                unfocusedBorderColor = HgBorderSubtle,
+                                focusedTextColor = HgTextPrimary,
+                                unfocusedTextColor = HgTextPrimary
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                if (pinCode.isEmpty()) {
+                                    store.saveLockPin("")
+                                    notice = "Đã xóa mã PIN khóa ứng dụng"
+                                } else if (pinCode.length == 6) {
+                                    store.saveLockPin(pinCode)
+                                    notice = "Đã lưu mã PIN 6 số bảo vệ ứng dụng"
+                                } else {
+                                    notice = "Mã PIN phải đủ 6 chữ số (hoặc để trống để tắt)"
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = HgPrimaryDeep)
+                        ) {
+                            Text("Lưu PIN", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                color = HgSurfaceDark,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, HgCardBorderBrush),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(HgAccentEmerald.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Key, contentDescription = null, tint = HgAccentEmerald, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text("Xác thực 2 lớp (2FA)", color = HgTextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        }
+                        Surface(
+                            color = if (bundle?.twoFaEnabled == true) HgAccentEmerald.copy(alpha = 0.18f) else HgBubblePeer,
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = if (bundle?.twoFaEnabled == true) "Đang bật" else "Chưa bật",
+                                color = if (bundle?.twoFaEnabled == true) HgAccentEmerald else HgTextMuted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Bảo vệ tài khoản bằng mã OTP 6 số từ Google Authenticator khi đăng nhập thiết bị mới.",
+                        color = HgTextMuted,
+                        fontSize = 12.sp
+                    )
+                    if (totpSecret.isBlank()) {
+                        FilledTonalButton(
+                            onClick = {
+                                scope.launch {
+                                    apiClient.setup2FA().onSuccess { secret ->
+                                        totpSecret = secret
+                                    }.onFailure { err ->
+                                        notice = err.message ?: "Lỗi khởi tạo 2FA"
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (bundle?.twoFaEnabled == true) "Tạo lại khóa bí mật 2FA" else "Kích hoạt bảo mật 2FA")
+                        }
+                    } else {
+                        Surface(
+                            color = HgBgDark,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(totpSecret, color = HgPrimarySky, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                IconButton(onClick = {
+                                    clipboard.setText(AnnotatedString(totpSecret))
+                                    notice = "Đã sao chép khóa 2FA"
+                                }) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Sao chép", tint = HgTextMuted, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = totpVerifyInput,
+                                onValueChange = { totpVerifyInput = it.filter { c -> c.isDigit() }.take(6) },
+                                placeholder = { Text("Mã 6 số") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        apiClient.verify2FA(totpVerifyInput).onSuccess {
+                                            totpSecret = ""
+                                            totpVerifyInput = ""
+                                            notice = "Đã kích hoạt xác thực 2 lớp (2FA)"
+                                            reloadBundle()
+                                        }.onFailure { err ->
+                                            notice = err.message ?: "Mã xác thực không đúng"
+                                        }
+                                    }
+                                },
+                                enabled = totpVerifyInput.length == 6,
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text("Xác nhận")
+                            }
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                color = HgSurfaceDark,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, HgCardBorderBrush),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(HgPrimarySky.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = HgPrimarySky, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text("Quyền riêng tư & Tự hủy tin nhắn", color = HgTextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    }
+
+                    Text("Thời gian tự hủy tin nhắn mặc định", color = HgTextMuted, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(1 to "1 ngày", 7 to "7 ngày", 29 to "29 ngày").forEach { (days, label) ->
+                            FilterChip(
+                                selected = retentionDays == days,
+                                onClick = { retentionDays = days },
+                                label = { Text(label, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+
+                    Text("Ai có thể nhắn tin cho bạn", color = HgTextMuted, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("everyone" to "Mọi người", "contacts" to "Bạn bè", "nobody" to "Không ai").forEach { (key, label) ->
+                            FilterChip(
+                                selected = whoCanMessage == key,
+                                onClick = { whoCanMessage = key },
+                                label = { Text(label, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+
+                    Text("Ai có thể gọi điện cho bạn", color = HgTextMuted, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("everyone" to "Mọi người", "contacts" to "Bạn bè", "nobody" to "Không ai").forEach { (key, label) ->
+                            FilterChip(
+                                selected = whoCanCall == key,
+                                onClick = { whoCanCall = key },
+                                label = { Text(label, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = HgBorderSubtle)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Ẩn trạng thái trực tuyến", color = HgTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text("Không hiển thị chấm xanh khi bạn đang mở HG CHAT", color = HgTextMuted, fontSize = 11.sp)
+                        }
+                        Switch(checked = hideOnline, onCheckedChange = { hideOnline = it })
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = HgPrimarySky, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text("Cho phép chia sẻ vị trí GPS", color = HgTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text("Bật nút gửi vị trí nhanh trong khung chat", color = HgTextMuted, fontSize = 11.sp)
+                            }
+                        }
+                        Switch(
+                            checked = gpsEnabled,
+                            onCheckedChange = {
+                                gpsEnabled = it
+                                store.setGpsShareEnabled(it)
+                            }
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                val ok = apiClient.updateProfileAndSettings(
+                                    retentionDays = retentionDays,
+                                    whoCanMessage = whoCanMessage,
+                                    whoCanCall = whoCanCall,
+                                    hideOnlineStatus = hideOnline
+                                ).isSuccess
+                                notice = if (ok) "Đã lưu cài đặt quyền riêng tư" else "Không thể lưu cài đặt lên máy chủ"
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = HgPrimaryDeep),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Lưu quyền riêng tư", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            FilledTonalButton(
+                onClick = onRequestPermissions,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = HgPrimarySky, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Kiểm tra 5 lớp quyền thông báo & cuộc gọi", fontSize = 13.sp)
+            }
+
+            Surface(
+                color = HgSurfaceDark,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, HgCardBorderBrush),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(HgPrimarySky.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Devices, contentDescription = null, tint = HgPrimarySky, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text("Thiết bị đang đăng nhập", color = HgTextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        }
+                        if ((bundle?.devices?.count { !it.isCurrent } ?: 0) > 0) {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    if (apiClient.revokeDeviceSession(allOthers = true)) {
+                                        notice = "Đã đăng xuất tất cả thiết bị khác"
+                                        reloadBundle()
+                                    }
+                                }
+                            }) {
+                                Text("Đăng xuất thiết bị khác", color = HgDangerRose, fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    if (loading) {
+                        CircularProgressIndicator(color = HgPrimarySky, modifier = Modifier.size(22.dp))
+                    } else {
+                        val list = bundle?.devices.orEmpty()
+                        if (list.isEmpty()) {
+                            Text(
+                                text = "Thiết bị hiện tại: ${store.getOrCreateDeviceId()}",
+                                color = HgTextMuted,
+                                fontSize = 12.sp
+                            )
+                        } else {
+                            list.forEach { dev ->
+                                Surface(
+                                    color = HgBgDark,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(HgPrimarySky.copy(alpha = 0.16f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Rounded.Smartphone, contentDescription = null, tint = HgPrimarySky, modifier = Modifier.size(18.dp))
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(
+                                                    text = dev.deviceName,
+                                                    color = HgTextPrimary,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (dev.isCurrent) {
+                                                    Surface(color = HgAccentEmerald.copy(alpha = 0.2f), shape = CircleShape) {
+                                                        Text("Máy này", color = HgAccentEmerald, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp))
+                                                    }
+                                                }
+                                            }
+                                            val timeStr = if (dev.lastSeen > 0L) {
+                                                SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(dev.lastSeen))
+                                            } else ""
+                                            val meta = listOf(dev.platform, dev.ipAddress, timeStr).filter { it.isNotBlank() }.joinToString(" • ")
+                                            if (meta.isNotEmpty()) {
+                                                Text(meta, color = HgTextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                        if (!dev.isCurrent) {
+                                            TextButton(onClick = {
+                                                scope.launch {
+                                                    if (apiClient.revokeDeviceSession(deviceId = dev.deviceId)) {
+                                                        notice = "Đã thu hồi phiên thiết bị"
+                                                        reloadBundle()
+                                                    }
+                                                }
+                                            }) {
+                                                Text("Thu hồi", color = HgDangerRose, fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = { showLogoutConfirm = true },
+                colors = ButtonDefaults.buttonColors(containerColor = HgDangerRose.copy(alpha = 0.18f)),
+                border = BorderStroke(1.dp, HgDangerRose.copy(alpha = 0.35f)),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = HgDangerRose)
+                Spacer(Modifier.width(8.dp))
+                Text("Đăng xuất khỏi thiết bị này", color = HgDangerRose, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+
+    if (showLogoutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showLogoutConfirm = false },
+            containerColor = HgSurfaceDark,
+            title = { Text("Đăng xuất HG CHAT?", color = HgTextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "Bạn sẽ ngừng nhận cuộc gọi và thông báo tin nhắn trên thiết bị này cho đến khi đăng nhập lại.",
+                    color = HgTextMuted,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showLogoutConfirm = false
+                    onLogout()
+                }) {
+                    Text("Đăng xuất", color = HgDangerRose, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutConfirm = false }) {
+                    Text("Hủy", color = HgTextPrimary)
+                }
+            }
+        )
+    }
+}
