@@ -595,4 +595,15 @@ private fun SecuritySwitchRow2026(
             )
         )
     }
+
+    fun isDeviceCompromised(): Boolean {
+        val tags = android.os.Build.TAGS
+        if (tags != null && tags.contains("test-keys")) return true
+        val paths = arrayOf(
+            "/system/app/Superuser.apk", "/sbin/su", "/system/bin/su",
+            "/system/xbin/su", "/data/local/xbin/su", "/data/local/bin/su",
+            "/sbin/.magisk", "/data/adb/magisk"
+        )
+        return paths.any { java.io.File(it).exists() }
+    }
 }
