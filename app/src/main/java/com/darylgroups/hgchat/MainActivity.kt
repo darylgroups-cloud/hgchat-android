@@ -401,6 +401,7 @@ class MainActivity : AppCompatActivity() {
         requestAllNativePermissions()
 
         setContent {
+        androidx.compose.foundation.layout.Box(modifier = androidx.compose.ui.Modifier.fillMaxSize()) {
             HgChatTheme {
                     val lockPin = remember { tokenStore.getLockPin() }
                     val bioEnabled = remember { tokenStore.isBiometricLockEnabled() }
@@ -690,7 +691,10 @@ class MainActivity : AppCompatActivity() {
                 }
 }
             }
+        
+            HgSecurity2026Overlay(activity = this@MainActivity, webViewProvider = { activeCallWebView })
         }
+    }
     }
 
     override fun onResume() {

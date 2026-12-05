@@ -11,3 +11,7 @@ ANDROID_SETUP_NOTES.md
 PROJECT_MANUAL.md
 *.bak*
 .DS_Store
+.private-notes/
+*HANDOFF*.md
+repomix*.xml
+google-services.json
