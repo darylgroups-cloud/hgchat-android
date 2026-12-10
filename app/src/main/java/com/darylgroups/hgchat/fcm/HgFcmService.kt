@@ -8,18 +8,21 @@ import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
-import com.google.firebase.messaging.FirebaseMessagingService
-import com.google.firebase.messaging.RemoteMessage
 import com.darylgroups.hgchat.MainActivity
 import com.darylgroups.hgchat.R
 import com.darylgroups.hgchat.bridge.HgWebBridge
+import com.darylgroups.hgchat.call.HgCallForegroundService
+import com.darylgroups.hgchat.crypto.HgZeroKnowledgeE2ee
 import com.darylgroups.hgchat.security.EncryptedTokenStore
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
 
 class HgFcmService : FirebaseMessagingService() {
 
     companion object {
         @Volatile
         private var fcmWakeLock: PowerManager.WakeLock? = null
+        private const val MAX_CALL_AGE_MS = 60_000L
     }
 
     override fun onNewToken(token: String) {
@@ -32,48 +35,95 @@ class HgFcmService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
         val data = message.data
-        val kind = data["kind"] ?: "message"
-        val chatId = data["chatId"] ?: data["chat_id"] ?: ""
-        val callId = data["callId"] ?: data["call_id"] ?: ""
+        val kind = (data["kind"] ?: "message").trim().lowercase()
+        val chatId = (data["chatId"] ?: data["chat_id"] ?: "").trim()
+        val callId = (data["callId"] ?: data["call_id"] ?: "").trim()
         val title = data["title"] ?: message.notification?.title ?: "HG CHAT"
         val callerName = data["callerName"]?.takeIf { it.isNotBlank() }
             ?: title.removePrefix("Cuộc gọi đến - ").trim().ifEmpty { title }
-        val body = data["body"] ?: message.notification?.body ?: "Bạn có tin nhắn mới"
+        val rawBody = data["body"] ?: message.notification?.body ?: "Bạn có tin nhắn mới"
         val isVideo = data["video"] == "true" || data["video"] == "1"
-        val pushTs = data["ts"]?.toLongOrNull() ?: 0L
+        val isGroup = data["is_group"] == "true" ||
+                data["is_group"] == "1" ||
+                (!data["chat_type"].isNullOrBlank() && data["chat_type"] != "direct")
 
-        if (kind == "missed_call") {
-            HgCallNotifier.cancelCall(applicationContext, chatId, callId, callerName, isVideo, markMissed = true)
-            return
-        }
-
-        if (kind == "call_ended") {
-            HgCallNotifier.cancelCall(applicationContext, chatId, callId, markMissed = false)
-            return
-        }
-
-        if (kind == "call") {
-            if (pushTs > 0L && System.currentTimeMillis() - pushTs > 50_000L) {
+        when (kind) {
+            "missed_call" -> {
+                HgCallNotifier.cancelCall(applicationContext, chatId, callId, callerName, isVideo, markMissed = true)
                 return
             }
-            wakeScreenForCall()
-            HgCallNotifier.showIncomingCall(applicationContext, chatId, callId, callerName, isVideo)
-        } else {
-            showMessageNotification(chatId, title, body)
+            "call_ended", "end_call", "call_cancelled" -> {
+                HgCallNotifier.cancelCall(applicationContext, chatId, callId, markMissed = false)
+                return
+            }
+            "call", "incoming_call" -> {
+                if (isCallPushExpired(message, data["ts"])) {
+                    return
+                }
+                if (HgCallNotifier.isCallActive(chatId, callId)) {
+                    return
+                }
+                wakeScreenForCall()
+                HgCallNotifier.showIncomingCall(applicationContext, chatId, callId, callerName, isVideo, isGroup)
+                return
+            }
         }
+
+        if (chatId.isNotBlank()) {
+            com.darylgroups.hgchat.data.ws.HgRealtimeBus.notifyChatUpdated(chatId)
+            if (com.darylgroups.hgchat.data.ws.HgRealtimeBus.activeChatId == chatId) {
+                return
+            }
+        }
+
+        val displayBody = formatNotificationBody(chatId, rawBody)
+        showMessageNotification(chatId, title, displayBody)
+    }
+
+    private fun isCallPushExpired(message: RemoteMessage, rawTsStr: String?): Boolean {
+        val now = System.currentTimeMillis()
+        val sentTime = message.sentTime
+        if (sentTime > 0L) {
+            val ageMs = now - sentTime
+            return ageMs > MAX_CALL_AGE_MS
+        }
+        val rawTs = rawTsStr?.toLongOrNull() ?: 0L
+        if (rawTs <= 0L) return false
+        val normalizedTsMs = if (rawTs in 1L..9_999_999_999L) rawTs * 1000L else rawTs
+        val diff = now - normalizedTsMs
+        // Chỉ loại bỏ nếu chắc chắn đã quá cũ và không phải do đồng hồ máy chạy nhanh hơn server
+        return diff > MAX_CALL_AGE_MS
+    }
+
+    private fun formatNotificationBody(chatId: String, rawBody: String): String {
+        val trimmed = rawBody.trim()
+        if ((trimmed.startsWith(HgZeroKnowledgeE2ee.E2EE_FILE_PREFIX) || trimmed.startsWith(HgZeroKnowledgeE2ee.E2EE_FILE_PREFIX_V2))) {
+            return "📎 Đã gửi một tệp đính kèm được mã hóa"
+        }
+        if ((trimmed.startsWith(HgZeroKnowledgeE2ee.E2EE_TEXT_PREFIX) || (trimmed.startsWith(HgZeroKnowledgeE2ee.E2EE_TEXT_PREFIX_V3) || trimmed.startsWith(HgZeroKnowledgeE2ee.E2EE_TEXT_PREFIX_V2)))) {
+            if (chatId.isNotBlank()) {
+                val decrypted = HgZeroKnowledgeE2ee.decryptText(applicationContext, chatId, trimmed)
+                if (!decrypted.startsWith("[")) {
+                    return decrypted
+                }
+            }
+            return "🔒 Tin nhắn được mã hóa đầu cuối"
+        }
+        return rawBody
     }
 
     @Suppress("DEPRECATION")
     private fun wakeScreenForCall() {
         try {
             fcmWakeLock?.let { if (it.isHeld) it.release() }
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        }
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             val wl = pm.newWakeLock(
                 PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
-                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
-                    PowerManager.ON_AFTER_RELEASE,
+                        PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                        PowerManager.ON_AFTER_RELEASE,
                 "hgchat:fcm_call_wake"
             )
             wl.acquire(20_000L)

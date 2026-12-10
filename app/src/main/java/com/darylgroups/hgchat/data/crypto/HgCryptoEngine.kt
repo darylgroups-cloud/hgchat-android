@@ -9,6 +9,8 @@ import org.bouncycastle.crypto.params.X25519PublicKeyParameters
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.SecureRandom
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 class HgCryptoEngine {
 
@@ -64,7 +66,7 @@ class HgCryptoEngine {
         val secret = ByteArray(agreement.agreementSize)
         agreement.calculateAgreement(X25519PublicKeyParameters(serverPubBytes, 0), secret, 0)
 
-        sharedSecret = secret
+        sharedSecret = deriveSessionKeyHkdf(secret, localSalt, serverSalt)
         remoteSalt = serverSalt
         txSeq = 0L
         rxMaxSeq = 0L
@@ -149,6 +151,27 @@ class HgCryptoEngine {
         val buf = ByteBuffer.wrap(dst).order(ByteOrder.BIG_ENDIAN)
         buf.putInt(5, seq.toInt())
         buf.putShort(9, payloadLen.toShort())
+    }
+
+    private fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key, "HmacSHA256"))
+        return mac.doFinal(data)
+    }
+
+    private fun deriveSessionKeyHkdf(sharedSecret: ByteArray, initiatorSalt: ByteArray, responderSalt: ByteArray): ByteArray {
+        val prefix = "hg-proto-v1:".toByteArray(Charsets.UTF_8)
+        val salt = ByteArray(prefix.size + 8)
+        System.arraycopy(prefix, 0, salt, 0, prefix.size)
+        System.arraycopy(initiatorSalt, 0, salt, prefix.size, 4)
+        System.arraycopy(responderSalt, 0, salt, prefix.size + 4, 4)
+
+        val prk = hmacSha256(salt, sharedSecret)
+        val info = "chacha20poly1305-session-key".toByteArray(Charsets.UTF_8)
+        val expandInput = ByteArray(info.size + 1)
+        System.arraycopy(info, 0, expandInput, 0, info.size)
+        expandInput[info.size] = 0x01.toByte()
+        return hmacSha256(prk, expandInput)
     }
 
     private fun buildNonce(salt: ByteArray, role: Byte, seq: Long): ByteArray {

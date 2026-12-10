@@ -17,10 +17,19 @@ import java.util.concurrent.ConcurrentLinkedQueue
 
 class HgProtoSocket(
     private val client: OkHttpClient,
-    private val wsUrl: String,
+    private val wsUrlProvider: () -> String,
     private val onPacket: (JSONObject) -> Unit,
-    private val onStateChange: (Boolean) -> Unit = {}
+    private val onStateChange: (Boolean) -> Unit = {},
+    private val authPayloadProvider: (() -> JSONObject?)? = null
 ) {
+    constructor(
+        client: OkHttpClient,
+        wsUrl: String,
+        onPacket: (JSONObject) -> Unit,
+        onStateChange: (Boolean) -> Unit = {}
+    ) : this(client, { wsUrl }, onPacket, onStateChange, null)
+
+    @Volatile private var authed = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pendingOutbox = ConcurrentLinkedQueue<Pair<Byte, String>>()
     private val _isConnected = MutableStateFlow(false)
@@ -37,10 +46,11 @@ class HgProtoSocket(
 
     fun connect() {
         closedByUser = false
+        authed = false
         val engine = HgCryptoEngine()
         crypto = engine
 
-        val req = Request.Builder().url(wsUrl).build()
+        val req = Request.Builder().url(wsUrlProvider()).build()
         webSocket = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 retryAttempt = 0
@@ -52,26 +62,51 @@ class HgProtoSocket(
                 val raw = bytes.toByteArray()
                 if (!engine.isReady) {
                     if (engine.acceptHandshakeResponse(raw)) {
-                        _isConnected.value = true
-                        onStateChange(true)
-                        flushOutbox()
-                        onReconnectedListener?.invoke()
+                        val authObj = authPayloadProvider?.invoke()
+                        if (authPayloadProvider != null) {
+                            if (authObj == null) {
+                                webSocket.close(4001, "Missing auth payload")
+                                return
+                            }
+                            try {
+                                val frame = engine.encryptFrame(
+                                    HgCryptoEngine.OP_MSG_BIN,
+                                    0x02,
+                                    authObj.toString().toByteArray(Charsets.UTF_8)
+                                )
+                                webSocket.send(frame.toByteString(0, frame.size))
+                            } catch (_: Exception) {
+                                webSocket.close(1011, "Auth encrypt failed")
+                            }
+                        } else {
+                            authed = true
+                            _isConnected.value = true
+                            onStateChange(true)
+                            flushOutbox()
+                            onReconnectedListener?.invoke()
+                        }
                     }
                     return
                 }
                 val decrypted = engine.decryptFrame(raw) ?: return
                 val jsonText = decrypted.second.toString(Charsets.UTF_8)
                 try {
-                    onPacket(JSONObject(jsonText))
+                    val pkt = JSONObject(jsonText)
+                    if (pkt.optString("type") == "auth_ok") {
+                        authed = true
+                        _isConnected.value = true
+                        onStateChange(true)
+                        flushOutbox()
+                        onReconnectedListener?.invoke()
+                        return
+                    }
+                    onPacket(pkt)
                 } catch (_: Exception) {
                 }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                try {
-                    onPacket(JSONObject(text))
-                } catch (_: Exception) {
-                }
+                // Reject unencrypted plaintext frames
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -92,7 +127,7 @@ class HgProtoSocket(
         val text = payload.toString()
         val engine = crypto
         val ws = webSocket
-        if (engine != null && engine.isReady && ws != null) {
+        if (engine != null && engine.isReady && authed && ws != null) {
             try {
                 val flags: Byte = if (opcode == HgCryptoEngine.OP_EPHEMERAL) 0x04 else 0x02
                 val frame = engine.encryptFrame(opcode, flags, text.toByteArray(Charsets.UTF_8))
@@ -109,7 +144,7 @@ class HgProtoSocket(
     private fun flushOutbox() {
         val engine = crypto ?: return
         val ws = webSocket ?: return
-        if (!engine.isReady) return
+        if (!engine.isReady || !authed) return
         while (true) {
             val item = pendingOutbox.poll() ?: break
             try {

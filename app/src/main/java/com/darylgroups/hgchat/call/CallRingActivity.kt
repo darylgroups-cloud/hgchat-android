@@ -39,6 +39,7 @@ class CallRingActivity : AppCompatActivity() {
     private var callId: String = ""
     private var callerName: String = "HG CHAT"
     private var isVideo: Boolean = false
+    private var isGroup: Boolean = false
     private var notifId: Int = HgCallNotifier.CALL_NOTIF_ID
     private var handled = false
     private val timeoutHandler = Handler(Looper.getMainLooper())
@@ -69,6 +70,7 @@ class CallRingActivity : AppCompatActivity() {
         callId = intent.getStringExtra("callId").orEmpty()
         callerName = intent.getStringExtra("callerName")?.takeIf { it.isNotBlank() } ?: "HG CHAT"
         isVideo = intent.getBooleanExtra("isVideo", intent.getBooleanExtra("video", false))
+        isGroup = intent.getBooleanExtra("isGroup", intent.getBooleanExtra("is_group", false))
         notifId = intent.getIntExtra("notifId", HgCallNotifier.CALL_NOTIF_ID)
         activeCallId = callId.ifEmpty { chatId }
 
@@ -102,6 +104,7 @@ class CallRingActivity : AppCompatActivity() {
         callId = intent.getStringExtra("callId").orEmpty().ifEmpty { callId }
         callerName = intent.getStringExtra("callerName")?.takeIf { it.isNotBlank() } ?: callerName
         isVideo = intent.getBooleanExtra("isVideo", intent.getBooleanExtra("video", isVideo))
+        isGroup = intent.getBooleanExtra("isGroup", intent.getBooleanExtra("is_group", isGroup))
         activeCallId = callId.ifEmpty { chatId }
         setContentView(buildUnifiedIncomingCallUi())
 
@@ -177,7 +180,7 @@ class CallRingActivity : AppCompatActivity() {
         }
 
         val pillText = TextView(this).apply {
-            text = "HG CHAT • MÃ HÓA ĐẦU CUỐI P2P"
+            text = if (isGroup) "HG CHAT • CUỘC GỌI NHÓM SFU" else "HG CHAT • MÃ HÓA ĐẦU CUỐI P2P"
             setTextColor(Color.parseColor("#A7F3D0"))
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
@@ -410,6 +413,8 @@ class CallRingActivity : AppCompatActivity() {
             putExtra("chatId", chatId)
             putExtra("callId", callId)
             putExtra("video", isVideo)
+            putExtra("isGroup", isGroup)
+            putExtra("is_group", isGroup)
             putExtra("auto_answer", true)
             putExtra("autoAnswer", true)
             putExtra("cancel_notif_id", notifId)

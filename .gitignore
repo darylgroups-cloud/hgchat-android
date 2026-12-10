@@ -15,3 +15,11 @@ PROJECT_MANUAL.md
 *HANDOFF*.md
 repomix*.xml
 google-services.json
+repomix-*
+repomix-output.*
+google-services.sanitized.json
+apply_hg_ui_fixes.py
+*.bak
+*.tmp
+repomix-output*
+.idea/vcs.xml

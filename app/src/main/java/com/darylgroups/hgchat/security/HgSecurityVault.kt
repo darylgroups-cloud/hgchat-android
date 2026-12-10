@@ -32,11 +32,16 @@ import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import android.util.Base64
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.concurrent.Executors
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
 object HgSecurityVault {
-    private const val PREFS_NAME = "hgchat_security_vault_2026"
+    private const val LEGACY_PREFS_NAME = "hgchat_security_vault_2026"
+    private const val PREFS_NAME = "hgchat_security_vault_enc_2026"
     private const val KEY_SCREENSHOT_BLOCK = "screenshot_block"
     private const val KEY_STEALTH_MODE = "stealth_mode"
     private const val KEY_NORMAL_PIN_HASH = "normal_pin_hash"
@@ -48,19 +53,110 @@ object HgSecurityVault {
     @Volatile
     var isSessionUnlocked: Boolean = false
 
-    private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    @Volatile
+    private var cachedVaultPrefs: android.content.SharedPreferences? = null
 
-    private fun sha256(raw: String): String {
+    private fun prefs(context: Context): android.content.SharedPreferences {
+        cachedVaultPrefs?.let { return it }
+        synchronized(this) {
+            cachedVaultPrefs?.let { return it }
+            val appCtx = context.applicationContext
+            fun buildEnc(): android.content.SharedPreferences {
+                val mk = androidx.security.crypto.MasterKey.Builder(appCtx)
+                    .setKeyScheme(androidx.security.crypto.MasterKey.KeyScheme.AES256_GCM)
+                    .build()
+                return androidx.security.crypto.EncryptedSharedPreferences.create(
+                    appCtx,
+                    PREFS_NAME,
+                    mk,
+                    androidx.security.crypto.EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    androidx.security.crypto.EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                )
+            }
+            val resolved = runCatching { buildEnc() }.getOrElse {
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        appCtx.deleteSharedPreferences(PREFS_NAME)
+                    }
+                }
+                buildEnc()
+            }
+            runCatching {
+                val legacy = appCtx.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+                val all = legacy.all
+                if (!all.isNullOrEmpty()) {
+                    val ed = resolved.edit()
+                    for ((k, v) in all) {
+                        when (v) {
+                            is Boolean -> if (!resolved.contains(k)) ed.putBoolean(k, v)
+                            is String -> if (resolved.getString(k, null).isNullOrBlank()) ed.putString(k, v)
+                        }
+                    }
+                    ed.commit()
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    appCtx.deleteSharedPreferences(LEGACY_PREFS_NAME)
+                } else {
+                    legacy.edit().clear().commit()
+                }
+            }
+            cachedVaultPrefs = resolved
+            return resolved
+        }
+    }
+
+    private val secureRandom = SecureRandom()
+
+    private fun legacySha256(raw: String): String {
         val bytes = MessageDigest.getInstance("SHA-256").digest(raw.trim().toByteArray(Charsets.UTF_8))
         return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun pbkdf2Pin(pin: String, salt: ByteArray, iterations: Int = 210_000): ByteArray {
+        val spec = PBEKeySpec(pin.trim().toCharArray(), salt, iterations, 256)
+        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+    }
+
+    private fun hashPinSalted(pin: String): String {
+        val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
+        val dk = pbkdf2Pin(pin, salt, 210_000)
+        return "v2:${Base64.encodeToString(salt, Base64.NO_WRAP)}:${Base64.encodeToString(dk, Base64.NO_WRAP)}"
+    }
+
+    private fun matchesStoredPin(inputPin: String, stored: String?): Pair<Boolean, Boolean> {
+        if (stored.isNullOrBlank()) return false to false
+        if (stored.startsWith("v2:")) {
+            val parts = stored.removePrefix("v2:").split(":")
+            if (parts.size != 2) return false to false
+            return runCatching {
+                val salt = Base64.decode(parts[0], Base64.NO_WRAP)
+                val expected = Base64.decode(parts[1], Base64.NO_WRAP)
+                val actual = pbkdf2Pin(inputPin, salt, 210_000)
+                MessageDigest.isEqual(actual, expected) to false
+            }.getOrDefault(false to false)
+        }
+        val sep = stored.indexOf(":")
+        if (sep > 0) {
+            return runCatching {
+                val salt = Base64.decode(stored.substring(0, sep), Base64.NO_WRAP)
+                val expected = Base64.decode(stored.substring(sep + 1), Base64.NO_WRAP)
+                val actual = pbkdf2Pin(inputPin, salt, 100_000)
+                val ok = MessageDigest.isEqual(actual, expected)
+                ok to ok
+            }.getOrDefault(false to false)
+        }
+        val legacyOk = MessageDigest.isEqual(
+            legacySha256(inputPin).toByteArray(Charsets.UTF_8),
+            stored.toByteArray(Charsets.UTF_8)
+        )
+        return legacyOk to legacyOk
     }
 
     fun isScreenshotBlocked(context: Context): Boolean =
         prefs(context).getBoolean(KEY_SCREENSHOT_BLOCK, true)
 
     fun setScreenshotBlocked(activity: Activity, blocked: Boolean) {
-        prefs(activity).edit().putBoolean(KEY_SCREENSHOT_BLOCK, blocked).apply()
+        prefs(activity).edit().putBoolean(KEY_SCREENSHOT_BLOCK, blocked).commit()
         applyWindowSecurity(activity)
     }
 
@@ -68,7 +164,7 @@ object HgSecurityVault {
         prefs(context).getBoolean(KEY_STEALTH_MODE, false)
 
     fun setStealthMode(activity: Activity, enabled: Boolean) {
-        prefs(activity).edit().putBoolean(KEY_STEALTH_MODE, enabled).apply()
+        prefs(activity).edit().putBoolean(KEY_STEALTH_MODE, enabled).commit()
         applyWindowSecurity(activity)
     }
 
@@ -78,33 +174,73 @@ object HgSecurityVault {
     fun hasDuressPin(context: Context): Boolean =
         !prefs(context).getString(KEY_DURESS_PIN_HASH, null).isNullOrBlank()
 
+    fun migrateLegacyPinIfNeeded(context: Context) {
+        runCatching {
+            val store = EncryptedTokenStore(context.applicationContext)
+            val legacyPin = store.getLockPin().trim()
+            if (legacyPin.length >= 4) {
+                if (!hasPinLock(context)) {
+                    prefs(context).edit()
+                        .putString(KEY_NORMAL_PIN_HASH, hashPinSalted(legacyPin))
+                        .commit()
+                }
+                store.saveLockPin("")
+            }
+        }
+    }
+
+    fun saveNormalPinPreservingDuress(context: Context, normalPin: String) {
+        val sp = prefs(context)
+        val ed = sp.edit()
+        val clean = normalPin.trim()
+        if (clean.length >= 4) {
+            ed.putString(KEY_NORMAL_PIN_HASH, hashPinSalted(clean))
+            isSessionUnlocked = true
+        } else {
+            ed.remove(KEY_NORMAL_PIN_HASH)
+            ed.remove(KEY_DURESS_PIN_HASH)
+            isSessionUnlocked = true
+        }
+        ed.commit()
+        runCatching { EncryptedTokenStore(context.applicationContext).saveLockPin("") }
+    }
+
     fun savePins(context: Context, normalPin: String, duressPin: String) {
+        runCatching { EncryptedTokenStore(context.applicationContext).saveLockPin("") }
         val ed = prefs(context).edit()
         if (normalPin.length >= 4) {
-            ed.putString(KEY_NORMAL_PIN_HASH, sha256(normalPin))
+            ed.putString(KEY_NORMAL_PIN_HASH, hashPinSalted(normalPin))
             isSessionUnlocked = true
         } else {
             ed.remove(KEY_NORMAL_PIN_HASH)
             isSessionUnlocked = true
         }
         if (duressPin.length >= 4 && duressPin != normalPin) {
-            ed.putString(KEY_DURESS_PIN_HASH, sha256(duressPin))
+            ed.putString(KEY_DURESS_PIN_HASH, hashPinSalted(duressPin))
         } else {
             ed.remove(KEY_DURESS_PIN_HASH)
         }
-        ed.apply()
+        ed.commit()
     }
 
     enum class PinVerifyResult { NORMAL_OK, DURESS_TRIGGERED, INVALID }
 
     fun verifyPin(context: Context, inputPin: String): PinVerifyResult {
-        val h = sha256(inputPin)
-        val duressHash = prefs(context).getString(KEY_DURESS_PIN_HASH, null)
-        if (!duressHash.isNullOrBlank() && h == duressHash) {
+        val sp = prefs(context)
+        val duressStored = sp.getString(KEY_DURESS_PIN_HASH, null)
+        val (duressMatch, duressLegacy) = matchesStoredPin(inputPin, duressStored)
+        if (duressMatch) {
+            if (duressLegacy) {
+                sp.edit().putString(KEY_DURESS_PIN_HASH, hashPinSalted(inputPin)).commit()
+            }
             return PinVerifyResult.DURESS_TRIGGERED
         }
-        val normalHash = prefs(context).getString(KEY_NORMAL_PIN_HASH, null)
-        if (!normalHash.isNullOrBlank() && h == normalHash) {
+        val normalStored = sp.getString(KEY_NORMAL_PIN_HASH, null)
+        val (normalMatch, normalLegacy) = matchesStoredPin(inputPin, normalStored)
+        if (normalMatch) {
+            if (normalLegacy) {
+                sp.edit().putString(KEY_NORMAL_PIN_HASH, hashPinSalted(inputPin)).commit()
+            }
             isSessionUnlocked = true
             return PinVerifyResult.NORMAL_OK
         }
@@ -173,8 +309,8 @@ object HgSecurityVault {
             store.saveLockPin("")
         } catch (_: Exception) {}
         try {
-            appCtx.getSharedPreferences("hgchat_prefs", Context.MODE_PRIVATE).edit().clear().apply()
-            prefs(appCtx).edit().clear().apply()
+            appCtx.getSharedPreferences("hgchat_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+            prefs(appCtx).edit().clear().commit()
         } catch (_: Exception) {}
         try {
             val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -197,6 +333,19 @@ object HgSecurityVault {
             }
         }
     }
+
+
+    fun isDeviceCompromised(): Boolean {
+        val tags = android.os.Build.TAGS
+        if (tags != null && tags.contains("test-keys")) return true
+        val paths = arrayOf(
+            "/system/app/Superuser.apk", "/sbin/su", "/system/bin/su",
+            "/system/xbin/su", "/data/local/xbin/su", "/data/local/bin/su",
+            "/sbin/.magisk", "/data/adb/magisk"
+        )
+        return paths.any { java.io.File(it).exists() }
+    }
+
 }
 
 private val BgObsidian = Color(0xFF060A13)
@@ -214,67 +363,15 @@ fun HgSecurity2026Overlay(
     webViewProvider: () -> WebView?
 ) {
     val context = LocalContext.current
-    var showVaultSheet by remember { mutableStateOf(false) }
     var needsUnlock by remember {
         mutableStateOf(HgSecurityVault.hasPinLock(context) && !HgSecurityVault.isSessionUnlocked)
     }
-    var stealthActive by remember { mutableStateOf(HgSecurityVault.isStealthMode(context)) }
 
     if (needsUnlock) {
         HgPinLockGate2026(
             onUnlocked = { needsUnlock = false },
             onDuressTriggered = {
                 HgSecurityVault.executePanicWipe(activity, webViewProvider())
-            }
-        )
-        return
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .clip(RoundedCornerShape(20.dp))
-                .background(CardSurface.copy(alpha = 0.92f))
-                .border(1.dp, GoldAccent.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
-                .clickable { showVaultSheet = true }
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(if (stealthActive) GoldAccent else EmeraldOk)
-            )
-            Text(
-                text = if (stealthActive) "STEALTH 2026" else "VAULT",
-                color = TextPrimary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp
-            )
-        }
-    }
-
-    if (showVaultSheet) {
-        HgSecurityControlDialog2026(
-            activity = activity,
-            webViewProvider = webViewProvider,
-            onDismiss = {
-                stealthActive = HgSecurityVault.isStealthMode(context)
-                showVaultSheet = false
-            },
-            onLockNow = {
-                HgSecurityVault.isSessionUnlocked = false
-                showVaultSheet = false
-                needsUnlock = true
             }
         )
     }
@@ -403,7 +500,7 @@ private fun HgPinLockGate2026(
 }
 
 @Composable
-private fun HgSecurityControlDialog2026(
+fun HgSecurityControlDialog2026(
     activity: Activity,
     webViewProvider: () -> WebView?,
     onDismiss: () -> Unit,
@@ -594,16 +691,4 @@ private fun SecuritySwitchRow2026(
                 checkedTrackColor = GoldAccent
             )
         )
-    }
-
-    fun isDeviceCompromised(): Boolean {
-        val tags = android.os.Build.TAGS
-        if (tags != null && tags.contains("test-keys")) return true
-        val paths = arrayOf(
-            "/system/app/Superuser.apk", "/sbin/su", "/system/bin/su",
-            "/system/xbin/su", "/data/local/xbin/su", "/data/local/bin/su",
-            "/sbin/.magisk", "/data/adb/magisk"
-        )
-        return paths.any { java.io.File(it).exists() }
-    }
-}
+    }}

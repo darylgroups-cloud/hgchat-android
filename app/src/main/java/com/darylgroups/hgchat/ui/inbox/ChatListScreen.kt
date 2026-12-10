@@ -1,4 +1,5 @@
 package com.darylgroups.hgchat.ui.inbox
+import kotlinx.coroutines.launch
 
 import com.darylgroups.hgchat.HgUiCache
 import android.content.Context
@@ -71,7 +72,6 @@ import com.darylgroups.hgchat.ui.settings.SettingsSecurityScreen
 import com.darylgroups.hgchat.ui.theme.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -161,20 +161,25 @@ fun ChatListScreen(
         apiClient.getFreshAuthToken(false)
         apiClient.claimSession()
         reloadAll(false)
-        val sock = apiClient.openInboxSocket(
-            onPacket = { pkt ->
-                val ev = pkt.optString("event")
-                if (ev == "new_message" || ev == "friend_accepted" || ev == "friend_request" || ev == "call_ended") {
+        val stateJob = launch {
+            com.darylgroups.hgchat.data.ws.HgRealtimeBus.inboxWsConnected.collect { connected ->
+                wsConnected = connected
+            }
+        }
+        val busJob = launch {
+            com.darylgroups.hgchat.data.ws.HgRealtimeBus.inboxPacketsFlow.collect { raw ->
+                val pkt = runCatching { org.json.JSONObject(raw) }.getOrNull() ?: return@collect
+                val ev = pkt.optString("event").ifBlank { pkt.optString("type") }
+                if (ev == "new_message" || ev == "chat_message" || ev == "friend_accepted" || ev == "friend_request" || ev == "call_ended" || ev == "message_edited" || ev == "message_pinned") {
                     reloadAll(false)
                 }
-            },
-            onState = { connected -> wsConnected = connected }
-        )
-        sock.connect()
+            }
+        }
         try {
             kotlinx.coroutines.awaitCancellation()
         } finally {
-            sock.close()
+            stateJob.cancel()
+            busJob.cancel()
         }
     }
 

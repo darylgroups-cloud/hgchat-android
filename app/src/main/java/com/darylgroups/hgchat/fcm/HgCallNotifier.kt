@@ -31,10 +31,29 @@ object HgCallNotifier {
     const val CALL_NOTIF_ID = 9108
     private const val CHANNEL_CALLS = "hgchat_calls_v5"
     private const val CHANNEL_MISSED = "hgchat_missed_calls_v1"
-    private const val DISMISS_TTL_MS = 8_000L
+    private const val DISMISS_TTL_MS = 45_000L
 
     @Volatile private var activeChatId: String = ""
     @Volatile private var activeCallId: String = ""
+
+    fun isCallActive(chatId: String?, callId: String?): Boolean = isActiveCall(chatId, callId)
+
+    fun isActiveCall(chatId: String?, callId: String?): Boolean {
+        val cid = chatId?.trim().orEmpty()
+        val call = callId?.trim().orEmpty()
+        val curCall = activeCallId.trim()
+        val curChat = activeChatId.trim()
+        if (call.isNotEmpty() && curCall.isNotEmpty()) {
+            return call == curCall
+        }
+        if (cid.isNotEmpty() && curChat.isNotEmpty()) {
+            return cid == curChat && curCall.isNotEmpty()
+        }
+        return curCall.isNotEmpty()
+    }
+
+
+
     @Volatile private var activeStartedAt: Long = 0L
     @Volatile private var activeWakeLock: PowerManager.WakeLock? = null
     @Volatile private var activeRingtone: Ringtone? = null
@@ -53,9 +72,12 @@ object HgCallNotifier {
     private fun markDismissed(chatId: String, callId: String) {
         val now = System.currentTimeMillis()
         pruneDismissed(now)
-        if (callId.isNotBlank()) dismissedKeys["call:${callId.trim()}"] = now
-        if (callId.isBlank() && chatId.isNotBlank() && chatId != "incoming") {
-            dismissedKeys["chat:${chatId.trim()}"] = now
+        val cleanCall = callId.trim()
+        val cleanChat = chatId.trim()
+        if (cleanCall.isNotBlank()) {
+            dismissedKeys["call:$cleanCall"] = now
+        } else if (cleanChat.isNotBlank() && cleanChat != "incoming") {
+            dismissedKeys["chat:$cleanChat"] = now
         }
     }
 
@@ -63,9 +85,30 @@ object HgCallNotifier {
     private fun isRecentlyDismissed(chatId: String, callId: String): Boolean {
         val now = System.currentTimeMillis()
         pruneDismissed(now)
-        if (callId.isNotBlank() && dismissedKeys.containsKey("call:${callId.trim()}")) return true
-        if (callId.isBlank() && chatId.isNotBlank() && chatId != "incoming" && dismissedKeys.containsKey("chat:${chatId.trim()}")) return true
+        val cleanCall = callId.trim()
+        if (cleanCall.isNotBlank()) {
+            return dismissedKeys.containsKey("call:$cleanCall")
+        }
+        val cleanChat = chatId.trim()
+        if (cleanChat.isNotBlank() && cleanChat != "incoming") {
+            val chatTs = dismissedKeys["chat:$cleanChat"] ?: 0L
+            if (chatTs > 0L && now - chatTs < 3_500L) return true
+        }
         return false
+    }
+
+    @Synchronized
+    fun resetActiveSession(chatId: String = "", callId: String = "") {
+        val cleanChat = chatId.trim()
+        val cleanCall = callId.trim()
+        val shouldReset = (cleanChat.isEmpty() && cleanCall.isEmpty()) ||
+                (cleanCall.isNotEmpty() && cleanCall == activeCallId) ||
+                (cleanChat.isNotEmpty() && cleanChat == activeChatId)
+        if (shouldReset) {
+            activeChatId = ""
+            activeCallId = ""
+            activeStartedAt = 0L
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -77,8 +120,8 @@ object HgCallNotifier {
             val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
             val wl = pm.newWakeLock(
                 PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
-                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
-                    PowerManager.ON_AFTER_RELEASE,
+                        PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                        PowerManager.ON_AFTER_RELEASE,
                 "hgchat:incoming_call_wake"
             )
             wl.acquire(20_000L)
@@ -151,14 +194,27 @@ object HgCallNotifier {
         activeVibrator = null
     }
 
+    private fun isDuplicateIncomingCall(cleanChatId: String, cleanCallId: String, now: Long): Boolean {
+        return when {
+            cleanCallId.isNotEmpty() && activeCallId.isNotEmpty() ->
+                cleanCallId == activeCallId && (now - activeStartedAt < 45_000L)
+            cleanCallId.isNotEmpty() || activeCallId.isNotEmpty() ->
+                false
+            else ->
+                cleanChatId.isNotEmpty() && cleanChatId == activeChatId && (now - activeStartedAt < 6_000L)
+        }
+    }
+
     fun registerForegroundIncomingCall(context: Context, chatId: String, callId: String): Boolean {
         val cleanChatId = if (chatId == "incoming" && activeChatId.isNotEmpty()) activeChatId else chatId.trim()
         val cleanCallId = callId.trim()
         if (isRecentlyDismissed(cleanChatId, cleanCallId)) return false
         val now = System.currentTimeMillis()
-        val sameCall = (cleanCallId.isNotEmpty() && cleanCallId == activeCallId) ||
-            (cleanChatId.isNotEmpty() && cleanChatId == activeChatId)
-        if (sameCall && now - activeStartedAt < 45_000L) return false
+        if (isDuplicateIncomingCall(cleanChatId, cleanCallId, now)) return false
+        if (activeChatId.isNotEmpty() || activeCallId.isNotEmpty()) {
+            stopRinging()
+            clearAllCallNotifications(context, activeChatId)
+        }
         activeChatId = cleanChatId
         activeCallId = cleanCallId
         activeStartedAt = now
@@ -171,17 +227,21 @@ object HgCallNotifier {
         chatId: String,
         callId: String,
         callerName: String,
-        isVideo: Boolean
+        isVideo: Boolean,
+        isGroup: Boolean = false
     ) {
         val cleanChatId = if (chatId == "incoming" && activeChatId.isNotEmpty()) activeChatId else chatId.trim()
         val cleanCallId = callId.trim()
         if (isRecentlyDismissed(cleanChatId, cleanCallId)) return
 
         val now = System.currentTimeMillis()
-        val sameCall = (cleanCallId.isNotEmpty() && cleanCallId == activeCallId) ||
-            (cleanChatId.isNotEmpty() && cleanChatId == activeChatId)
-        if (sameCall && now - activeStartedAt < 45_000L) {
+        if (isDuplicateIncomingCall(cleanChatId, cleanCallId, now)) {
             return
+        }
+
+        if (activeChatId.isNotEmpty() || activeCallId.isNotEmpty()) {
+            stopRinging()
+            clearAllCallNotifications(context, activeChatId)
         }
 
         val displayCaller = if (HgSecurityVault.isStealthMode(context)) "Cuộc gọi bảo mật" else callerName
@@ -206,6 +266,8 @@ object HgCallNotifier {
                 putExtra("isVideo", isVideo)
                 putExtra("video", isVideo)
                 putExtra("incoming_video", isVideo)
+                putExtra("isGroup", isGroup)
+                putExtra("is_group", isGroup)
             })
             return
         }
@@ -235,14 +297,16 @@ object HgCallNotifier {
 
         val fullScreenIntent = Intent(context, CallRingActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                Intent.FLAG_ACTIVITY_NO_USER_ACTION
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_NO_USER_ACTION
             putExtra("chatId", cleanChatId)
             putExtra("callId", cleanCallId)
             putExtra("callerName", displayCaller)
             putExtra("isVideo", isVideo)
             putExtra("video", isVideo)
             putExtra("incoming_video", isVideo)
+            putExtra("isGroup", isGroup)
+            putExtra("is_group", isGroup)
             putExtra("notifId", notifId)
         }
         val fullScreenPi = PendingIntent.getActivity(
@@ -255,6 +319,8 @@ object HgCallNotifier {
             putExtra("incoming_chat_id", cleanChatId)
             putExtra("incoming_call_id", cleanCallId)
             putExtra("incoming_video", isVideo)
+            putExtra("isGroup", isGroup)
+            putExtra("is_group", isGroup)
             putExtra("chatId", cleanChatId)
             putExtra("callId", cleanCallId)
             putExtra("video", isVideo)
@@ -288,6 +354,8 @@ object HgCallNotifier {
             putExtra("isVideo", isVideo)
             putExtra("video", isVideo)
             putExtra("incoming_video", isVideo)
+            putExtra("isGroup", isGroup)
+            putExtra("is_group", isGroup)
         })
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -417,9 +485,7 @@ object HgCallNotifier {
         val targetCall = callId.ifBlank { activeCallId }
         val alreadyHandled = isRecentlyDismissed(targetChat, targetCall)
         markDismissed(targetChat, targetCall)
-        activeChatId = ""
-        activeCallId = ""
-        activeStartedAt = 0L
+        resetActiveSession(targetChat, targetCall)
         stopRinging()
         clearAllCallNotifications(context, targetChat)
         broadcastCloseRing(context, targetCall, targetChat)
@@ -429,8 +495,10 @@ object HgCallNotifier {
     }
 
     fun cancelCallNotification(context: Context, callId: String, chatId: String) {
+        resetActiveSession(chatId, callId)
         stopRinging()
         clearAllCallNotifications(context, chatId)
         broadcastCloseRing(context, callId, chatId)
     }
 }
+

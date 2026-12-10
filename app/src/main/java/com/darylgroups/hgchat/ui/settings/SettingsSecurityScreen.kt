@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,7 +68,11 @@ fun SettingsSecurityScreen(
     var showLogoutConfirm by remember { mutableStateOf(false) }
 
     var biometricEnabled by remember { mutableStateOf(store.isBiometricLockEnabled()) }
-    var pinCode by remember { mutableStateOf(store.getLockPin()) }
+    var vaultPinEnabled by remember {
+        com.darylgroups.hgchat.security.HgSecurityVault.migrateLegacyPinIfNeeded(context)
+        mutableStateOf(com.darylgroups.hgchat.security.HgSecurityVault.hasPinLock(context))
+    }
+    var pinCode by remember { mutableStateOf("") }
     var gpsEnabled by remember { mutableStateOf(store.isGpsShareEnabled()) }
 
     var retentionDays by remember { mutableIntStateOf(29) }
@@ -77,6 +82,7 @@ fun SettingsSecurityScreen(
 
     var totpSecret by remember { mutableStateOf("") }
     var totpVerifyInput by remember { mutableStateOf("") }
+    var e2eeBackupExists by remember { mutableStateOf<Boolean?>(null) }
 
     BackHandler(onBack = onBack)
 
@@ -90,6 +96,8 @@ fun SettingsSecurityScreen(
                 whoCanCall = loaded.whoCanCall
                 hideOnline = loaded.hideOnlineStatus
             }
+            val keyInfo = apiClient.fetchE2eeKeyBackupInfo()
+            e2eeBackupExists = !keyInfo?.optString("public_key").isNullOrBlank()
             loading = false
         }
     }
@@ -100,7 +108,7 @@ fun SettingsSecurityScreen(
 
     LaunchedEffect(notice) {
         if (notice.isNotEmpty()) {
-            delay(3400L)
+            delay(4000L)
             notice = ""
         }
     }
@@ -229,7 +237,11 @@ fun SettingsSecurityScreen(
                         )
                     }
                     HorizontalDivider(color = HgBorderSubtle)
-                    Text("Mã PIN bảo vệ 6 chữ số (dự phòng khi không dùng vân tay)", color = HgTextMuted, fontSize = 12.sp)
+                    Text(
+                        text = if (vaultPinEnabled) "Mã PIN bảo vệ đang bật (4–6 số • Két bảo mật 2026)" else "Thiết lập mã PIN bảo vệ 4–6 chữ số (dự phòng vân tay)",
+                        color = if (vaultPinEnabled) HgPrimarySky else HgTextMuted,
+                        fontSize = 12.sp
+                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -237,7 +249,7 @@ fun SettingsSecurityScreen(
                         OutlinedTextField(
                             value = pinCode,
                             onValueChange = { pinCode = it.filter { c -> c.isDigit() }.take(6) },
-                            placeholder = { Text("Nhập 6 số", color = HgTextMuted) },
+                            placeholder = { Text(if (vaultPinEnabled) "PIN mới (4–6 số) hoặc trống để tắt" else "Nhập 4–6 số", color = HgTextMuted) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             shape = RoundedCornerShape(14.dp),
@@ -254,13 +266,16 @@ fun SettingsSecurityScreen(
                         Button(
                             onClick = {
                                 if (pinCode.isEmpty()) {
-                                    store.saveLockPin("")
-                                    notice = "Đã xóa mã PIN khóa ứng dụng"
-                                } else if (pinCode.length == 6) {
-                                    store.saveLockPin(pinCode)
-                                    notice = "Đã lưu mã PIN 6 số bảo vệ ứng dụng"
+                                    com.darylgroups.hgchat.security.HgSecurityVault.saveNormalPinPreservingDuress(context, "")
+                                    vaultPinEnabled = false
+                                    notice = "Đã tắt mã PIN khóa ứng dụng"
+                                } else if (pinCode.length in 4..6) {
+                                    com.darylgroups.hgchat.security.HgSecurityVault.saveNormalPinPreservingDuress(context, pinCode)
+                                    vaultPinEnabled = true
+                                    pinCode = ""
+                                    notice = "Đã lưu mã PIN bảo vệ (đồng bộ Két bảo mật 2026)"
                                 } else {
-                                    notice = "Mã PIN phải đủ 6 chữ số (hoặc để trống để tắt)"
+                                    notice = "Mã PIN cần từ 4 đến 6 chữ số (hoặc để trống để tắt)"
                                 }
                             },
                             shape = RoundedCornerShape(14.dp),
@@ -395,6 +410,81 @@ fun SettingsSecurityScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(HgAccentEmerald.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Lock, contentDescription = null, tint = HgAccentEmerald, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text("Mã hóa đầu cuối đa thiết bị", color = HgTextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        }
+                        Surface(
+                            color = if (e2eeBackupExists == true) HgAccentEmerald.copy(alpha = 0.18f) else HgBubblePeer,
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = when (e2eeBackupExists) {
+                                    true -> "Đã xác thực"
+                                    false -> "Đang đồng bộ"
+                                    null -> "Đang kiểm tra"
+                                },
+                                color = if (e2eeBackupExists == true) HgAccentEmerald else HgTextMuted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Khóa riêng tư ECDH P-256 được bảo vệ trong Android Keystore của thiết bị này (không thể trích xuất) và tự động đồng bộ khóa phòng sang trình duyệt Web.",
+                        color = HgTextMuted,
+                        fontSize = 12.sp
+                    )
+                    Surface(
+                        color = HgBgDark,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, HgBorderSubtle),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Mã thiết bị:", color = HgTextMuted, fontSize = 12.sp)
+                            Text(
+                                text = store.getOrCreateDeviceId(),
+                                color = HgAccentEmerald,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                color = HgSurfaceDark,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, HgCardBorderBrush),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -482,13 +572,19 @@ fun SettingsSecurityScreen(
                     Button(
                         onClick = {
                             scope.launch {
-                                val ok = apiClient.updateProfileAndSettings(
+                                val res = apiClient.updateProfileAndSettings(
                                     retentionDays = retentionDays,
                                     whoCanMessage = whoCanMessage,
                                     whoCanCall = whoCanCall,
                                     hideOnlineStatus = hideOnline
-                                ).isSuccess
-                                notice = if (ok) "Đã lưu cài đặt quyền riêng tư" else "Không thể lưu cài đặt lên máy chủ"
+                                )
+                                if (res.isSuccess) {
+                                    reloadBundle()
+                                    notice = "Đã lưu cài đặt quyền riêng tư"
+                                } else {
+                                    val reason = res.exceptionOrNull()?.message.orEmpty()
+                                    notice = if (reason.isNotBlank()) "Lỗi lưu cài đặt: $reason" else "Không thể lưu cài đặt lên máy chủ"
+                                }
                             }
                         },
                         shape = RoundedCornerShape(14.dp),

@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.darylgroups.hgchat.BuildConfig
+import com.darylgroups.hgchat.crypto.HgZeroKnowledgeE2ee
+import com.darylgroups.hgchat.data.api.HgApiClient
 import com.darylgroups.hgchat.security.EncryptedTokenStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -119,22 +121,46 @@ class HgMediaUploader(
             throw IllegalArgumentException("Tệp vượt quá giới hạn tối đa 500MB")
         }
 
-        val mediaKey = if (resolvedSize <= SINGLE_PUT_MAX_BYTES) {
-            uploadSinglePut(chatId, uri, fileName, mimeType, resolvedSize, onProgress)
-        } else {
-            uploadMultipartChunked(chatId, uri, fileName, mimeType, resolvedSize, onProgress)
+        onProgress(0, "Đang mã hóa đầu cuối tệp...")
+        val apiBridge = HgApiClient(store)
+        if (!apiBridge.ensureChatE2eeReady(chatId)) {
+            throw IOException("Chưa đồng bộ được khóa E2EE cho phòng chat. Đã chặn tải tệp gốc lên máy chủ.")
         }
-
-        onProgress(99, "Đang gửi tin nhắn...")
-        val messageId = attachMediaMessage(chatId, fileName, msgType, mediaKey, replyToId)
-        onProgress(100, "Đã gửi xong")
-
-        MediaUploadResult(
-            mediaKey = mediaKey,
+        val encTempFile = java.io.File(context.cacheDir, "e2ee_up_${System.currentTimeMillis()}_${java.util.UUID.randomUUID()}.bin")
+        val encryptedMeta = HgZeroKnowledgeE2ee.encryptFileToTempFile(
+            context = context,
+            chatId = chatId,
+            inputUri = uri,
             fileName = fileName,
-            msgType = msgType,
-            messageId = messageId
-        )
+            mimeType = mimeType,
+            outEncFile = encTempFile
+        ) ?: throw IOException("Không thể mã hóa đầu cuối tệp đính kèm. Đã chặn tải tệp gốc lên máy chủ.")
+
+        try {
+            val encUri = Uri.fromFile(encTempFile)
+            val encSize = encTempFile.length()
+            val serverFileName = "encrypted.enc"
+            val serverMime = "application/octet-stream"
+
+            val mediaKey = if (encSize <= SINGLE_PUT_MAX_BYTES) {
+                uploadSinglePut(chatId, encUri, serverFileName, serverMime, encSize, onProgress)
+            } else {
+                uploadMultipartChunked(chatId, encUri, serverFileName, serverMime, encSize, onProgress)
+            }
+
+            onProgress(99, "Đang gửi tin nhắn...")
+            val messageId = attachMediaMessage(chatId, encryptedMeta, msgType, mediaKey, replyToId)
+            onProgress(100, "Đã gửi xong")
+
+            MediaUploadResult(
+                mediaKey = mediaKey,
+                fileName = fileName,
+                msgType = msgType,
+                messageId = messageId
+            )
+        } finally {
+            runCatching { encTempFile.delete() }
+        }
     }
 
     private fun uploadSinglePut(

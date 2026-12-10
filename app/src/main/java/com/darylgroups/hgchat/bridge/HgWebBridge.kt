@@ -1,6 +1,4 @@
 package com.darylgroups.hgchat.bridge
-import com.darylgroups.hgchat.security.HgSecurityVault
-import android.app.NotificationManager
 
 import android.content.Context
 import android.content.Intent
@@ -17,10 +15,15 @@ import com.darylgroups.hgchat.call.HgCallForegroundService
 import com.darylgroups.hgchat.fcm.HgCallNotifier
 import com.darylgroups.hgchat.media.MediaUploadWorker
 import com.darylgroups.hgchat.security.EncryptedTokenStore
+import com.darylgroups.hgchat.security.HgSecurityVault
+import com.google.android.gms.tasks.Tasks
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.messaging.FirebaseMessaging
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class HgWebBridge(
     private val context: Context,
@@ -32,8 +35,12 @@ class HgWebBridge(
     private val onCallStateChanged: (Boolean, Boolean) -> Unit = { _, _ -> },
     private val onRequestPip: () -> Unit = {}
 ) {
-    private val ioExecutor = Executors.newSingleThreadExecutor()
+    companion object {
+        private val sharedIoExecutor = Executors.newCachedThreadPool()
+    }
+
     private var callAudioFocusRequest: AudioFocusRequest? = null
+
     @JavascriptInterface
     fun getDeviceId(): String = store.getOrCreateDeviceId()
 
@@ -59,7 +66,6 @@ class HgWebBridge(
         HgCallNotifier.markCallAnswered(context, chatId, callId)
     }
 
-
     @JavascriptInterface
     fun setCallForegroundState(
         active: Boolean,
@@ -68,16 +74,32 @@ class HgWebBridge(
         callId: String?,
         peerName: String?
     ) {
-        if (active) dismissIncomingCall("", "")
+        setCallForegroundState(active, video, chatId, callId, peerName, HgCallForegroundService.isGroupCall)
+    }
+
+    @JavascriptInterface
+    fun setCallForegroundState(
+        active: Boolean,
+        video: Boolean,
+        chatId: String?,
+        callId: String?,
+        peerName: String?,
+        isGroup: Boolean
+    ) {
+        val cid = chatId.orEmpty()
+        val call = callId.orEmpty()
         if (active) {
+            dismissIncomingCall(cid, call)
             HgCallForegroundService.start(
                 context = context,
-                chatId = chatId.orEmpty(),
-                callId = callId.orEmpty(),
+                chatId = cid,
+                callId = call,
                 peerName = peerName.orEmpty(),
-                video = video
+                video = video,
+                isGroup = isGroup
             )
         } else {
+            HgCallNotifier.cancelCall(context, cid, call, markMissed = false)
             HgCallForegroundService.stop(context)
         }
         onCallStateChanged(active, video)
@@ -108,8 +130,11 @@ class HgWebBridge(
     @JavascriptInterface
     fun setAuthToken(token: String?) {
         val clean = token?.trim().orEmpty()
-        if (clean.isEmpty() || clean == store.getAuthToken()) return
-        store.saveAuthToken(clean)
+        if (clean.isEmpty()) return
+        val changed = clean != store.getAuthToken()
+        if (changed) {
+            store.saveAuthToken(clean)
+        }
         syncFcmTokenToServer()
     }
 
@@ -122,9 +147,24 @@ class HgWebBridge(
 
     @JavascriptInterface
     fun triggerIncomingCall(chatId: String?, callId: String?, callerName: String?, isVideo: Boolean) {
+        triggerIncomingCall(chatId, callId, callerName, isVideo, false)
+    }
+
+    @JavascriptInterface
+    fun triggerIncomingCall(
+        chatId: String?,
+        callId: String?,
+        callerName: String?,
+        isVideo: Boolean,
+        isGroup: Boolean
+    ) {
         val cid = chatId?.trim().orEmpty().ifEmpty { "incoming" }
+        val call = callId?.trim().orEmpty()
+        if (HgCallNotifier.isCallActive(cid, call)) {
+            return
+        }
         val name = callerName?.trim().orEmpty().ifEmpty { "Cuộc gọi đến HG CHAT" }
-        HgCallNotifier.showIncomingCall(context, cid, callId.orEmpty(), name, isVideo)
+        HgCallNotifier.showIncomingCall(context, cid, call, name, isVideo, isGroup)
     }
 
     @JavascriptInterface
@@ -149,12 +189,12 @@ class HgWebBridge(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 am.availableCommunicationDevices.any {
                     it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                        it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                            it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
                 }
             } else {
                 am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
                     it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                        it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
                 }
             }
         } catch (_: Exception) {
@@ -166,13 +206,15 @@ class HgWebBridge(
     fun setAudioRoute(route: String) {
         try {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            if (am.mode != android.media.AudioManager.MODE_IN_COMMUNICATION) { am.mode = android.media.AudioManager.MODE_IN_COMMUNICATION }
+            if (am.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                am.mode = AudioManager.MODE_IN_COMMUNICATION
+            }
             when (route.lowercase()) {
                 "bluetooth" -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         val btDev = am.availableCommunicationDevices.firstOrNull {
                             it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                                it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                                    it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
                         }
                         if (btDev != null) {
                             am.setCommunicationDevice(btDev)
@@ -199,10 +241,11 @@ class HgWebBridge(
                         try {
                             am.stopBluetoothSco()
                             am.isBluetoothScoOn = false
-                        } catch (_: Exception) {}
+                        } catch (_: Exception) {
+                        }
+                        @Suppress("DEPRECATION")
+                        applySafeAudioRoute(am, true)
                     }
-                    @Suppress("DEPRECATION")
-                    applySafeAudioRoute(am, true)
                 }
                 else -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -219,10 +262,11 @@ class HgWebBridge(
                         try {
                             am.stopBluetoothSco()
                             am.isBluetoothScoOn = false
-                        } catch (_: Exception) {}
+                        } catch (_: Exception) {
+                        }
+                        @Suppress("DEPRECATION")
+                        applySafeAudioRoute(am, false)
                     }
-                    @Suppress("DEPRECATION")
-                    applySafeAudioRoute(am, false)
                 }
             }
         } catch (_: Exception) {
@@ -247,6 +291,54 @@ class HgWebBridge(
     @JavascriptInterface
     fun declineCall(chatId: String?, callId: String?) {
         notifyCallDeclined(chatId.orEmpty(), callId.orEmpty())
+    }
+
+    private fun resolveFreshJwt(): String {
+        val fresh = runCatching {
+            FirebaseAuth.getInstance().currentUser?.let {
+                Tasks.await(it.getIdToken(false), 6, TimeUnit.SECONDS).token
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+        if (!fresh.isNullOrBlank()) {
+            store.saveAuthToken(fresh)
+            return fresh
+        }
+        return store.getAuthToken()
+    }
+
+    @JavascriptInterface
+    fun notifyCallEnded(chatId: String?, callId: String?, durationSec: Int) {
+        val cid = chatId.orEmpty()
+        val call = callId.orEmpty()
+        if (cid.isEmpty() && call.isEmpty()) return
+
+        sharedIoExecutor.execute {
+            val jwt = resolveFreshJwt()
+            if (jwt.isEmpty()) return@execute
+            try {
+                val url = URL("${BuildConfig.BASE_URL}/api/calls/ring")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Authorization", "Bearer $jwt")
+                    setRequestProperty("X-Device-Id", store.getOrCreateDeviceId())
+                    setRequestProperty("X-Device-Name", getDeviceName())
+                }
+                val body = JSONObject().apply {
+                    put("chat_id", cid)
+                    if (call.isNotEmpty()) put("call_id", call)
+                    put("ended", true)
+                    put("duration_sec", durationSec)
+                }.toString()
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                conn.responseCode
+                conn.disconnect()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     @JavascriptInterface
@@ -277,7 +369,7 @@ class HgWebBridge(
 
     @JavascriptInterface
     fun openOemBackgroundSettings() {
-        val m = android.os.Build.MANUFACTURER.lowercase()
+        val m = Build.MANUFACTURER.lowercase()
         val candidates = when {
             m.contains("xiaomi") || m.contains("redmi") || m.contains("poco") -> listOf(
                 Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
@@ -301,7 +393,8 @@ class HgWebBridge(
                 it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(it)
                 return
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
         openBatteryOptimizationSettings()
     }
@@ -351,12 +444,23 @@ class HgWebBridge(
     }
 
     fun syncFcmTokenToServer() {
-        val jwt = runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.let { com.google.android.gms.tasks.Tasks.await(it.getIdToken(false), 6, java.util.concurrent.TimeUnit.SECONDS).token } }.getOrNull()?.takeIf { it.isNotBlank() }?.also { store.saveAuthToken(it) } ?: store.getAuthToken()
-        val fcm = store.getFcmToken()
-        if (jwt.isEmpty() || fcm.isEmpty()) return
+        sharedIoExecutor.execute {
+            val jwt = resolveFreshJwt()
+            if (jwt.isEmpty()) return@execute
 
-        ioExecutor.execute {
+            var fcm = store.getFcmToken()
+            if (fcm.isEmpty()) {
+                fcm = runCatching {
+                    Tasks.await(FirebaseMessaging.getInstance().token, 6, TimeUnit.SECONDS)
+                }.getOrNull()?.trim().orEmpty()
+                if (fcm.isNotEmpty()) {
+                    store.saveFcmToken(fcm)
+                }
+            }
+            if (fcm.isEmpty()) return@execute
+
             try {
+                val deviceName = getDeviceName()
                 val url = URL("${BuildConfig.BASE_URL}/api/push/subscribe")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
@@ -366,13 +470,13 @@ class HgWebBridge(
                     setRequestProperty("Content-Type", "application/json")
                     setRequestProperty("Authorization", "Bearer $jwt")
                     setRequestProperty("X-Device-Id", store.getOrCreateDeviceId())
-                    setRequestProperty("X-Device-Name", "Android App (APK)")
+                    setRequestProperty("X-Device-Name", deviceName)
                 }
                 val body = JSONObject().apply {
                     put("endpoint", "fcm://$fcm")
                     put("p256dh", "fcm")
                     put("auth", "fcm")
-                    put("device_name", "Android App (FCM)")
+                    put("device_name", "$deviceName (FCM)")
                 }.toString()
                 conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 conn.responseCode
@@ -384,11 +488,13 @@ class HgWebBridge(
 
     fun notifyCallDeclined(chatId: String, callId: String) {
         HgSecurityVault.declineCallDirectHttp(context, chatId, callId)
-        val jwt = runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.let { com.google.android.gms.tasks.Tasks.await(it.getIdToken(false), 6, java.util.concurrent.TimeUnit.SECONDS).token } }.getOrNull()?.takeIf { it.isNotBlank() }?.also { store.saveAuthToken(it) } ?: store.getAuthToken()
-        if (jwt.isEmpty() || (chatId.isEmpty() && callId.isEmpty())) return
+        if (chatId.isEmpty() && callId.isEmpty()) return
 
-        ioExecutor.execute {
+        sharedIoExecutor.execute {
+            val jwt = resolveFreshJwt()
+            if (jwt.isEmpty()) return@execute
             try {
+                val deviceName = getDeviceName()
                 val url = URL("${BuildConfig.BASE_URL}/api/calls/ring")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
@@ -398,7 +504,7 @@ class HgWebBridge(
                     setRequestProperty("Content-Type", "application/json")
                     setRequestProperty("Authorization", "Bearer $jwt")
                     setRequestProperty("X-Device-Id", store.getOrCreateDeviceId())
-                    setRequestProperty("X-Device-Name", "Android App (APK)")
+                    setRequestProperty("X-Device-Name", deviceName)
                 }
                 val body = JSONObject().apply {
                     put("chat_id", chatId)
@@ -433,7 +539,9 @@ class HgWebBridge(
                     @Suppress("DEPRECATION")
                     am.requestAudioFocus(null, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 }
-                if (am.mode != android.media.AudioManager.MODE_IN_COMMUNICATION) { am.mode = android.media.AudioManager.MODE_IN_COMMUNICATION }
+                if (am.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                    am.mode = AudioManager.MODE_IN_COMMUNICATION
+                }
                 val initialRoute = when {
                     hasBluetoothAudio() -> "bluetooth"
                     video -> "speaker"
@@ -448,10 +556,11 @@ class HgWebBridge(
                     try {
                         am.stopBluetoothSco()
                         am.isBluetoothScoOn = false
-                    } catch (_: Exception) {}
+                    } catch (_: Exception) {
+                    }
+                    @Suppress("DEPRECATION")
+                    applySafeAudioRoute(am, false)
                 }
-                @Suppress("DEPRECATION")
-                applySafeAudioRoute(am, false)
                 am.mode = AudioManager.MODE_NORMAL
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     callAudioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
@@ -471,7 +580,7 @@ private var hgLastAudioRouteAtMs: Long = 0L
 private val hgAudioRouteHandler = android.os.Handler(android.os.Looper.getMainLooper())
 private var hgPendingAudioRouteRunnable: Runnable? = null
 
-private fun applySafeAudioRoute(am: android.media.AudioManager, enableSpeaker: Boolean) {
+private fun applySafeAudioRoute(am: AudioManager, enableSpeaker: Boolean) {
     val now = android.os.SystemClock.elapsedRealtime()
     if (hgLastAudioRouteTarget == enableSpeaker && (now - hgLastAudioRouteAtMs) < 1000L) {
         return
@@ -479,8 +588,8 @@ private fun applySafeAudioRoute(am: android.media.AudioManager, enableSpeaker: B
     hgPendingAudioRouteRunnable?.let { hgAudioRouteHandler.removeCallbacks(it) }
     val task = Runnable {
         try {
-            if (am.mode != android.media.AudioManager.MODE_IN_COMMUNICATION) {
-                am.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
+            if (am.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                am.mode = AudioManager.MODE_IN_COMMUNICATION
             }
             @Suppress("DEPRECATION")
             if (am.isSpeakerphoneOn != enableSpeaker) {

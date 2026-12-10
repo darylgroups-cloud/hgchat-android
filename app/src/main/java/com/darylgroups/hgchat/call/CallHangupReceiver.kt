@@ -20,6 +20,7 @@ class CallHangupReceiver : BroadcastReceiver() {
         val chatId = intent.getStringExtra("chatId").orEmpty().ifEmpty { HgCallForegroundService.currentChatId }
         val callId = intent.getStringExtra("callId").orEmpty().ifEmpty { HgCallForegroundService.currentCallId }
         val isVideo = intent.getBooleanExtra("video", HgCallForegroundService.isVideoCall)
+        val isGroup = intent.getBooleanExtra("isGroup", intent.getBooleanExtra("is_group", false))
 
         HgCallForegroundService.stop(context)
 
@@ -29,7 +30,7 @@ class CallHangupReceiver : BroadcastReceiver() {
 
         val store = EncryptedTokenStore(context.applicationContext)
         val jwt = store.getAuthToken()
-        if (jwt.isNotEmpty() && chatId.isNotEmpty()) {
+        if (!isGroup && jwt.isNotEmpty() && chatId.isNotEmpty()) {
             executor.execute {
                 try {
                     val url = URL("${BuildConfig.BASE_URL}/api/calls/ring")

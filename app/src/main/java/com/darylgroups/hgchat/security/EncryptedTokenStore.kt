@@ -33,7 +33,61 @@ class EncryptedTokenStore(context: Context) {
             .apply()
     }
 
+    private fun purgeLegacyPlaintextVault(ctx: Context, name: String) {
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                ctx.deleteSharedPreferences(name)
+            } else {
+                ctx.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
+            }
+        }
+    }
+
+    private fun createVolatileMemoryPrefs(): android.content.SharedPreferences {
+        val map = java.util.concurrent.ConcurrentHashMap<String, Any?>()
+        return object : android.content.SharedPreferences {
+            override fun getAll(): MutableMap<String, *> = HashMap(map)
+            override fun getString(key: String?, defValue: String?): String? =
+                (key?.let { map[it] } as? String) ?: defValue
+            @Suppress("UNCHECKED_CAST")
+            override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+                (key?.let { map[it] } as? MutableSet<String>) ?: defValues
+            override fun getInt(key: String?, defValue: Int): Int = (key?.let { map[it] } as? Int) ?: defValue
+            override fun getLong(key: String?, defValue: Long): Long = (key?.let { map[it] } as? Long) ?: defValue
+            override fun getFloat(key: String?, defValue: Float): Float = (key?.let { map[it] } as? Float) ?: defValue
+            override fun getBoolean(key: String?, defValue: Boolean): Boolean =
+                (key?.let { map[it] } as? Boolean) ?: defValue
+            override fun contains(key: String?): Boolean = key != null && map.containsKey(key)
+            override fun edit(): android.content.SharedPreferences.Editor =
+                object : android.content.SharedPreferences.Editor {
+                    private val staged = HashMap<String, Any?>()
+                    private val removals = HashSet<String>()
+                    private var clearAll = false
+                    override fun putString(k: String?, v: String?) = apply { if (k != null) staged[k] = v }
+                    override fun putStringSet(k: String?, v: MutableSet<String>?) = apply { if (k != null) staged[k] = v }
+                    override fun putInt(k: String?, v: Int) = apply { if (k != null) staged[k] = v }
+                    override fun putLong(k: String?, v: Long) = apply { if (k != null) staged[k] = v }
+                    override fun putFloat(k: String?, v: Float) = apply { if (k != null) staged[k] = v }
+                    override fun putBoolean(k: String?, v: Boolean) = apply { if (k != null) staged[k] = v }
+                    override fun remove(k: String?) = apply { if (k != null) removals.add(k) }
+                    override fun clear() = apply { clearAll = true }
+                    override fun commit(): Boolean {
+                        if (clearAll) map.clear()
+                        removals.forEach { map.remove(it) }
+                        for ((k, v) in staged) {
+                            if (v == null) map.remove(k) else map[k] = v
+                        }
+                        return true
+                    }
+                    override fun apply() { commit() }
+                }
+            override fun registerOnSharedPreferenceChangeListener(l: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {}
+            override fun unregisterOnSharedPreferenceChangeListener(l: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        }
+    }
+
     private fun createVaultPrefs(ctx: Context): android.content.SharedPreferences {
+        purgeLegacyPlaintextVault(ctx, "hgchat_fallback_vault")
         fun build(): android.content.SharedPreferences {
             val mk = MasterKey.Builder(ctx)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
@@ -49,17 +103,19 @@ class EncryptedTokenStore(context: Context) {
         return try {
             build()
         } catch (_: Exception) {
-            try {
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
-                    ctx.deleteSharedPreferences("hgchat_secure_vault")
-                } else {
-                    ctx.getSharedPreferences("hgchat_secure_vault", Context.MODE_PRIVATE).edit().clear().commit()
+            purgeLegacyPlaintextVault(ctx, "hgchat_secure_vault")
+            runCatching {
+                val ks = java.security.KeyStore.getInstance("AndroidKeyStore")
+                ks.load(null)
+                if (ks.containsAlias(MasterKey.DEFAULT_MASTER_KEY_ALIAS)) {
+                    ks.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
                 }
-            } catch (_: Exception) {}
+            }
             try {
                 build()
             } catch (_: Exception) {
-                ctx.getSharedPreferences("hgchat_fallback_vault", Context.MODE_PRIVATE)
+                // Tuyệt đối không ghi token / khóa SQLCipher / PIN xuống file plaintext trên ổ đĩa
+                createVolatileMemoryPrefs()
             }
         }
     }

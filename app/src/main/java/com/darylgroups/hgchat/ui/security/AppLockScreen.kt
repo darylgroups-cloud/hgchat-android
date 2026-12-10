@@ -47,7 +47,8 @@ import kotlin.math.roundToInt
 fun AppLockScreen(
     expectedPin: String,
     biometricEnabled: Boolean,
-    onUnlocked: () -> Unit
+    onUnlocked: () -> Unit,
+    onDuressTriggered: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -55,6 +56,11 @@ fun AppLockScreen(
     val windowInfo = LocalWindowInfo.current
     val scope = rememberCoroutineScope()
 
+    val vaultHasPin = remember {
+        com.darylgroups.hgchat.security.HgSecurityVault.migrateLegacyPinIfNeeded(context)
+        com.darylgroups.hgchat.security.HgSecurityVault.hasPinLock(context)
+    }
+    val pinEnabled = expectedPin.length in 4..6 || vaultHasPin
     var enteredPin by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf("") }
     var isPromptActive by remember { mutableStateOf(false) }
@@ -123,7 +129,7 @@ fun AppLockScreen(
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Mở khóa HG CHAT")
             .setSubtitle("Xác thực vân tay hoặc khuôn mặt để tiếp tục")
-            .setNegativeButtonText(if (expectedPin.length == 6) "Dùng mã PIN" else "Đóng")
+            .setNegativeButtonText(if (pinEnabled) "Dùng mã PIN" else "Đóng")
             .build()
         try {
             prompt.authenticate(info)
@@ -196,17 +202,17 @@ fun AppLockScreen(
             Text("HG CHAT đang khóa", color = HgTextPrimary, fontSize = 21.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
             Text(
-                text = if (expectedPin.length == 6) "Nhập mã PIN 6 số hoặc chạm vân tay" else "Chạm cảm biến vân tay để mở khóa",
+                text = if (pinEnabled) "Nhập mã PIN bảo vệ hoặc chạm vân tay" else "Chạm cảm biến vân tay để mở khóa",
                 color = HgTextMuted,
                 fontSize = 13.sp
             )
 
-            if (errorText.isNotEmpty() && expectedPin.length != 6) {
+            if (errorText.isNotEmpty() && !pinEnabled) {
                 Spacer(Modifier.height(10.dp))
                 Text(errorText, color = HgDangerRose, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
 
-            if (expectedPin.length == 6) {
+            if (pinEnabled) {
                 Spacer(Modifier.height(22.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -247,10 +253,13 @@ fun AppLockScreen(
                                             else -> if (enteredPin.length < 6) {
                                                 val next = enteredPin + key
                                                 enteredPin = next
-                                                if (next.length == 6) {
-                                                    if (next == expectedPin) {
+                                                if (next.length in 4..6) {
+                                                    val vaultRes = com.darylgroups.hgchat.security.HgSecurityVault.verifyPin(context, next)
+                                                    if (vaultRes == com.darylgroups.hgchat.security.HgSecurityVault.PinVerifyResult.DURESS_TRIGGERED) {
+                                                        onDuressTriggered()
+                                                    } else if (vaultRes == com.darylgroups.hgchat.security.HgSecurityVault.PinVerifyResult.NORMAL_OK || (expectedPin.isNotEmpty() && next == expectedPin)) {
                                                         onUnlocked()
-                                                    } else {
+                                                    } else if (next.length == 6) {
                                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                         errorText = "Mã PIN không chính xác"
                                                         enteredPin = ""

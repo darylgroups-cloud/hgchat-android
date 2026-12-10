@@ -1,7 +1,9 @@
 package com.darylgroups.hgchat.data.api
 
 import com.darylgroups.hgchat.HgUiCache
+import android.content.Context
 import android.os.Build
+import com.darylgroups.hgchat.crypto.HgZeroKnowledgeE2ee
 import com.darylgroups.hgchat.BuildConfig
 import com.darylgroups.hgchat.data.model.ChatMessage
 import com.darylgroups.hgchat.data.model.ChatSummary
@@ -21,15 +23,17 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.security.GeneralSecurityException
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import javax.crypto.AEADBadTagException
 
 data class ContactsBundle(
     val friends: List<ContactItem>,
     val incoming: List<ContactItem>,
     val outgoing: List<ContactItem>
 )
-
 
 data class DeviceSessionItem(
     val deviceId: String,
@@ -123,8 +127,8 @@ class HgApiClient(private val store: EncryptedTokenStore) {
     private fun normalizeStoredDeviceName(rawName: String, platform: String, isCurrentDevice: Boolean): String {
         val trimmed = rawName.trim()
         val isRawIdOrBlank = trimmed.isBlank() ||
-            trimmed.startsWith("and_", ignoreCase = true) ||
-            trimmed.matches(Regex("^[0-9a-fA-F-]{16,}$"))
+                trimmed.startsWith("and_", ignoreCase = true) ||
+                trimmed.matches(Regex("^[0-9a-fA-F-]{16,}$"))
         if (isRawIdOrBlank) {
             if (isCurrentDevice) {
                 return "${mapKnownAndroidModel(Build.MANUFACTURER, Build.MODEL)} (Android)"
@@ -158,8 +162,6 @@ class HgApiClient(private val store: EncryptedTokenStore) {
     }
 
     private fun deviceNameHeader(): String = getCleanDeviceName()
-
-
 
     private fun resolveTokenBlocking(forceRefresh: Boolean = false): String {
         val user = FirebaseAuth.getInstance().currentUser
@@ -234,18 +236,54 @@ class HgApiClient(private val store: EncryptedTokenStore) {
             .replace("http://", "ws://")
     }
 
+    private val wsOkHttp: OkHttpClient by lazy {
+        okHttp.newBuilder()
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
+            .build()
+    }
+
     fun openInboxSocket(onPacket: (JSONObject) -> Unit, onState: (Boolean) -> Unit = {}): HgProtoSocket {
-        val encToken = URLEncoder.encode(store.getAuthToken(), "UTF-8")
-        val encDevice = URLEncoder.encode(store.getOrCreateDeviceId(), "UTF-8")
-        val url = "${wsBaseUrl()}/ws/inbox?token=$encToken&device_id=$encDevice"
-        return HgProtoSocket(okHttp, url, onPacket, onState)
+        return HgProtoSocket(
+            wsOkHttp,
+            {
+                val uid = FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+                    .ifBlank { getCachedMe()?.id.orEmpty() }
+                val encUid = URLEncoder.encode(uid, "UTF-8")
+                val encDevice = URLEncoder.encode(store.getOrCreateDeviceId(), "UTF-8")
+                "${wsBaseUrl()}/ws/inbox?uid=$encUid&device_id=$encDevice"
+            },
+            onPacket,
+            onState,
+            {
+                val tok = resolveTokenBlocking(false)
+                if (tok.isBlank()) null else JSONObject().apply {
+                    put("type", "auth")
+                    put("token", tok)
+                    put("device_id", store.getOrCreateDeviceId())
+                }
+            }
+        )
     }
 
     fun openChatRoomSocket(chatId: String, onPacket: (JSONObject) -> Unit, onState: (Boolean) -> Unit = {}): HgProtoSocket {
         val encChat = URLEncoder.encode(chatId, "UTF-8")
-        val encToken = URLEncoder.encode(store.getAuthToken(), "UTF-8")
-        val url = "${wsBaseUrl()}/ws/chat/$encChat?token=$encToken"
-        return HgProtoSocket(okHttp, url, onPacket, onState)
+        return HgProtoSocket(
+            wsOkHttp,
+            {
+                "${wsBaseUrl()}/ws/chat/$encChat"
+            },
+            onPacket,
+            onState,
+            {
+                val tok = resolveTokenBlocking(false)
+                if (tok.isBlank()) null else JSONObject().apply {
+                    put("type", "auth")
+                    put("token", tok)
+                    put("device_id", store.getOrCreateDeviceId())
+                }
+            }
+        )
     }
 
     suspend fun claimSession(): Boolean = withContext(Dispatchers.IO) {
@@ -299,22 +337,47 @@ class HgApiClient(private val store: EncryptedTokenStore) {
         }
     }
 
+    private fun decryptChatSummary(summary: ChatSummary): ChatSummary {
+        val lm = summary.lastMessage
+        val mt = ""
+        if ((lm.startsWith(HgZeroKnowledgeE2ee.E2EE_FILE_PREFIX) || lm.startsWith(HgZeroKnowledgeE2ee.E2EE_FILE_PREFIX_V2)) || mt == "image" || mt == "video" || mt == "audio" || mt == "file" || mt == "location") {
+            val label = when (mt) {
+                "image" -> "🖼️ Hình ảnh"
+                "video" -> "🎬 Video"
+                "audio" -> "🎤 Tin nhắn thoại"
+                "location" -> "📍 Vị trí GPS"
+                "file" -> "📎 Tệp đính kèm"
+                else -> "🔒 Tệp mã hóa đầu cuối"
+            }
+            return summary.copy(lastMessage = label)
+        }
+        if (!(lm.startsWith(HgZeroKnowledgeE2ee.E2EE_TEXT_PREFIX) || lm.startsWith(HgZeroKnowledgeE2ee.E2EE_TEXT_PREFIX_V2)) && !lm.startsWith(HgZeroKnowledgeE2ee.E2EE_TEXT_PREFIX_V2)) return summary
+        val dec = decryptMessageContent(summary.id, lm)
+        val cleanPreview = when {
+            dec.startsWith("[Tin nhắn mã hóa E2EE") || dec.startsWith("[Không giải mã") || dec.startsWith("[Bản mã") ->
+                "🔒 Tin nhắn mã hóa đầu cuối"
+            else -> dec
+        }
+        return summary.copy(lastMessage = cleanPreview)
+    }
+
     fun getCachedChats(): List<ChatSummary> = runCatching {
         val raw = store.getEncryptedCache("cached_chats_arr")
         if (raw.isBlank()) return emptyList()
         val arr = JSONArray(raw)
-        List(arr.length()) { i -> ChatSummary.fromJson(arr.getJSONObject(i)) }
+        List(arr.length()) { i -> decryptChatSummary(ChatSummary.fromJson(arr.getJSONObject(i))) }
     }.getOrDefault(emptyList())
 
     suspend fun fetchChats(): List<ChatSummary> = withContext(Dispatchers.IO) {
         runCatching {
+            appContext()?.let { ensureIdentityPublicKeySynced(it) }
             val req = Request.Builder().url("${BuildConfig.BASE_URL}/api/chats").get().build()
             okHttp.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@withContext getCachedChats()
                 val root = JSONObject(res.body?.string().orEmpty())
                 val arr = root.optJSONArray("chats") ?: JSONArray()
                 store.saveEncryptedCache("cached_chats_arr", arr.toString())
-                List(arr.length()) { i -> ChatSummary.fromJson(arr.getJSONObject(i)) }
+                List(arr.length()) { i -> decryptChatSummary(ChatSummary.fromJson(arr.getJSONObject(i))) }
             }
         }.getOrElse { getCachedChats() }
     }
@@ -324,6 +387,383 @@ class HgApiClient(private val store: EncryptedTokenStore) {
             val encId = URLEncoder.encode(chatId, "UTF-8")
             val req = Request.Builder().url("${BuildConfig.BASE_URL}/api/chats/$encId").delete().build()
             okHttp.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    private var identityKeyChecked = false
+    private val syncedRoomPeersSession = ConcurrentHashMap.newKeySet<String>()
+    @Volatile var lastE2eeError: String = ""
+
+    private fun syncPeerEnvelopesIfNeeded(
+        ctx: Context,
+        chatId: String,
+        rawRoomKey: ByteArray,
+        keyVersion: Int = 1,
+        force: Boolean = false
+    ) {
+        val sessionTag = "$chatId:v$keyVersion"
+        if (!force && !syncedRoomPeersSession.add(sessionTag)) return
+        if (force) syncedRoomPeersSession.add(sessionTag)
+        runCatching {
+            val encId = URLEncoder.encode(chatId, "UTF-8")
+            val req = Request.Builder().url("${BuildConfig.BASE_URL}/api/chats/$encId/e2ee-key").get().build()
+            okHttp.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) {
+                    syncedRoomPeersSession.remove(sessionTag)
+                    return
+                }
+                val root = JSONObject(res.body?.string().orEmpty())
+                val serverVer = maxOf(1, root.optInt("current_key_version", keyVersion))
+                if (serverVer > keyVersion) {
+                    HgZeroKnowledgeE2ee.setCurrentRoomVersion(chatId, serverVer)
+                    syncedRoomPeersSession.remove(sessionTag)
+                    return
+                }
+                val targetsArr = root.optJSONArray("missing_devices")
+                    ?: root.optJSONArray("members")
+                    ?: return
+                val peers = mutableListOf<HgZeroKnowledgeE2ee.PeerDeviceKey>()
+                for (i in 0 until targetsArr.length()) {
+                    val item = targetsArr.optJSONObject(i) ?: continue
+                    val uid = item.optString("user_id")
+                    val devId = item.optString("device_id")
+                    val pub = item.optString("public_key")
+                    if (uid.isNotBlank() && devId.isNotBlank() && pub.isNotBlank()) {
+                        peers.add(HgZeroKnowledgeE2ee.PeerDeviceKey(uid, devId, pub))
+                    }
+                }
+                val myDevId = store.getOrCreateDeviceId()
+                val hasMyServerEnv = (root.optJSONObject("key") ?: root.optJSONObject("room_key"))
+                    ?.optString("encrypted_room_key")
+                    .orEmpty()
+                    .isNotBlank()
+                val envelopes = HgZeroKnowledgeE2ee.wrapExistingRoomKeyForPeers(
+                    context = ctx,
+                    chatId = chatId,
+                    rawRoomKey = rawRoomKey,
+                    peerDevices = peers,
+                    keyVersion = keyVersion,
+                    myDeviceId = myDevId,
+                    hasMyServerEnvelope = hasMyServerEnv
+                )
+                if (envelopes.length() > 0) {
+                    val postBody = JSONObject().apply {
+                        put("envelopes", envelopes)
+                        put("key_version", keyVersion)
+                    }.toString().toRequestBody(jsonMedia)
+                    val postReq = Request.Builder()
+                        .url("${BuildConfig.BASE_URL}/api/chats/$encId/e2ee-key")
+                        .post(postBody)
+                        .build()
+                    okHttp.newCall(postReq).execute().close()
+                }
+            }
+        }.onFailure {
+            syncedRoomPeersSession.remove(sessionTag)
+        }
+    }
+
+    suspend fun rotateChatE2eeKey(chatId: String): Boolean = withContext(Dispatchers.IO) {
+        syncedRoomPeersSession.removeAll { it.startsWith("$chatId:") }
+        ensureChatE2eeReady(chatId, forceResync = true)
+    }
+
+    private fun appContext(): Context? {
+        return runCatching { FirebaseAuth.getInstance().app.applicationContext }.getOrNull()
+            ?: runCatching {
+                val at = Class.forName("android.app.ActivityThread")
+                (at.getMethod("currentApplication").invoke(null) as? android.app.Application)?.applicationContext
+            }.getOrNull()
+    }
+
+    fun trustChangedKeysForChat(chatId: String) {
+        val ctx = appContext() ?: return
+        HgZeroKnowledgeE2ee.trustChangedKeysForChat(ctx, chatId)
+        syncedRoomPeersSession.removeAll { it.startsWith("$chatId:") }
+    }
+
+    private fun bumpRoomEpochVersion(ctx: Context, chatId: String) {
+        val encId = URLEncoder.encode(chatId, "UTF-8")
+        val getReq = Request.Builder().url("${BuildConfig.BASE_URL}/api/chats/$encId/e2ee-key").get().build()
+        okHttp.newCall(getReq).execute().use { res ->
+            if (!res.isSuccessful) return
+            val root = JSONObject(res.body?.string().orEmpty())
+            val curVer = maxOf(1, root.optInt("current_key_version", 1))
+            val nextVer = curVer + 1
+            val membersArr = root.optJSONArray("members") ?: return
+            val peers = mutableListOf<HgZeroKnowledgeE2ee.PeerDeviceKey>()
+            for (i in 0 until membersArr.length()) {
+                val m = membersArr.optJSONObject(i) ?: continue
+                val uid = m.optString("user_id")
+                val devId = m.optString("device_id")
+                val pub = m.optString("public_key")
+                if (uid.isNotBlank() && devId.isNotBlank() && pub.isNotBlank()) {
+                    peers.add(HgZeroKnowledgeE2ee.PeerDeviceKey(uid, devId, pub))
+                }
+            }
+            val myUid = getCachedMe()?.id.orEmpty()
+            val myDevId = store.getOrCreateDeviceId()
+            val envelopes = HgZeroKnowledgeE2ee.createAndWrapRoomKeyEnvelopes(
+                context = ctx,
+                chatId = chatId,
+                peerDevices = peers,
+                keyVersion = nextVer,
+                myUserId = myUid,
+                myDeviceId = myDevId
+            )
+            if (envelopes.length() > 0) {
+                val postBody = JSONObject().apply {
+                    put("envelopes", envelopes)
+                    put("key_version", nextVer)
+                    put("rotate", true)
+                }.toString().toRequestBody(jsonMedia)
+                val postReq = Request.Builder()
+                    .url("${BuildConfig.BASE_URL}/api/chats/$encId/e2ee-key")
+                    .post(postBody)
+                    .build()
+                okHttp.newCall(postReq).execute().close()
+            }
+        }
+    }
+
+    fun getRoomE2eeStatus(chatId: String): String = HgZeroKnowledgeE2ee.getRoomStatus(chatId)
+
+    fun decryptMessageContent(chatId: String, content: String): String {
+        if (!content.startsWith(HgZeroKnowledgeE2ee.E2EE_TEXT_PREFIX_V3) && !content.startsWith(HgZeroKnowledgeE2ee.E2EE_TEXT_PREFIX_V2) && !content.startsWith(HgZeroKnowledgeE2ee.E2EE_TEXT_PREFIX)) return content
+        val ctx = appContext() ?: return content
+        return HgZeroKnowledgeE2ee.decryptText(ctx, chatId, content)
+    }
+
+    suspend fun fetchE2eeKeyBackupInfo(): JSONObject? = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder().url("${BuildConfig.BASE_URL}/api/e2ee/keys/me").get().build()
+            okHttp.newCall(req).execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                if (!res.isSuccessful) {
+                    return@withContext JSONObject().apply {
+                        put("_http_error", "HTTP ${res.code}: ${raw.take(120)}")
+                    }
+                }
+                val root = JSONObject(raw)
+                if (root.has("bundle")) {
+                    if (root.isNull("bundle")) null else root.optJSONObject("bundle")
+                } else {
+                    root.optJSONObject("key") ?: root.optJSONObject("data") ?: root
+                }
+            }
+        }.getOrNull()
+    }
+
+    private suspend fun ensureIdentityPublicKeySynced(ctx: Context) {
+        if (identityKeyChecked) return
+        val localPub = HgZeroKnowledgeE2ee.exportPublicKeySpkiB64(ctx)
+        val deviceId = store.getOrCreateDeviceId()
+        val serverKey = fetchE2eeKeyBackupInfo()
+        val serverPub = serverKey?.optString("public_key").orEmpty()
+        if (serverPub.isBlank() || serverPub != localPub) {
+            val devName = "${android.os.Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${android.os.Build.MODEL}".trim()
+            val body = JSONObject().apply {
+                put("device_id", deviceId)
+                put("device_name", devName.ifBlank { "Android APK" })
+                put("public_key", localPub)
+                put("key_version", 1)
+            }.toString().toRequestBody(jsonMedia)
+            val req = Request.Builder().url("${BuildConfig.BASE_URL}/api/e2ee/keys/me").put(body).build()
+            runCatching {
+                okHttp.newCall(req).execute().use { res ->
+                    if (res.isSuccessful) {
+                        identityKeyChecked = true
+                        lastE2eeError = ""
+                    }
+                }
+            }
+        } else {
+            identityKeyChecked = true
+            lastE2eeError = ""
+        }
+    }
+
+    suspend fun hydrateIncomingMessage(chatId: String, rawMsg: ChatMessage): ChatMessage = withContext(Dispatchers.IO) {
+        val raw = rawMsg.content
+        if ((raw.startsWith(HgZeroKnowledgeE2ee.E2EE_FILE_PREFIX) || raw.startsWith(HgZeroKnowledgeE2ee.E2EE_FILE_PREFIX_V2))) {
+            val ctx = appContext() ?: return@withContext rawMsg.copy(encryptedMeta = raw, content = "Tệp đính kèm mã hóa")
+            if (HgZeroKnowledgeE2ee.getCachedRoomKey(ctx, chatId) == null) {
+                ensureChatE2eeReady(chatId)
+            }
+            var env = HgZeroKnowledgeE2ee.parseFileEnvelope(ctx, chatId, raw)
+            if (env == null) {
+                if (ensureChatE2eeReady(chatId, forceResync = true)) {
+                    env = HgZeroKnowledgeE2ee.parseFileEnvelope(ctx, chatId, raw)
+                }
+            }
+            return@withContext rawMsg.copy(
+                encryptedMeta = raw,
+                content = env?.name?.ifBlank { "Tệp đính kèm" } ?: "[Tệp mã hóa E2EE]"
+            )
+        }
+        val dec = decryptMessageContentAsync(chatId, raw)
+        rawMsg.copy(content = dec)
+    }
+
+    suspend fun decryptMessageContentAsync(chatId: String, content: String): String = withContext(Dispatchers.IO) {
+        if (!content.startsWith(HgZeroKnowledgeE2ee.E2EE_TEXT_PREFIX_V3) && !content.startsWith(HgZeroKnowledgeE2ee.E2EE_TEXT_PREFIX_V2) && !content.startsWith(HgZeroKnowledgeE2ee.E2EE_TEXT_PREFIX)) return@withContext content
+        val ctx = appContext() ?: return@withContext content
+        if (HgZeroKnowledgeE2ee.getCachedRoomKey(ctx, chatId) == null) {
+            ensureChatE2eeReady(chatId)
+        }
+        var dec = HgZeroKnowledgeE2ee.decryptText(ctx, chatId, content)
+        if (dec.startsWith("[Không giải mã được") || dec.startsWith("[Tin nhắn mã hóa E2EE")) {
+            if (ensureChatE2eeReady(chatId, forceResync = true)) {
+                dec = HgZeroKnowledgeE2ee.decryptText(ctx, chatId, content)
+            }
+        }
+        dec
+    }
+
+    suspend fun ensureChatE2eeReady(chatId: String, forceResync: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        val ctx = appContext() ?: run {
+            lastE2eeError = "Không truy cập được bộ nhớ khóa E2EE"
+            return@withContext false
+        }
+        if (forceResync) {
+            HgZeroKnowledgeE2ee.evictRoomKey(ctx, chatId)
+            syncedRoomPeersSession.removeAll { it.startsWith("$chatId:") }
+        } else {
+            val knownVer = HgZeroKnowledgeE2ee.getCurrentRoomVersion(chatId)
+            val cachedExisting = HgZeroKnowledgeE2ee.getCachedRoomKey(ctx, chatId, knownVer)
+            if (cachedExisting != null) {
+                lastE2eeError = ""
+                syncPeerEnvelopesIfNeeded(ctx, chatId, cachedExisting, knownVer, false)
+                return@withContext true
+            }
+        }
+        runCatching {
+            ensureIdentityPublicKeySynced(ctx)
+            val encId = URLEncoder.encode(chatId, "UTF-8")
+            val req = Request.Builder().url("${BuildConfig.BASE_URL}/api/chats/$encId/e2ee-key").get().build()
+            okHttp.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) {
+                    lastE2eeError = "Lỗi tải khóa phòng (${res.code})"
+                    return@withContext false
+                }
+                val root = JSONObject(res.body?.string().orEmpty())
+                val currentVer = maxOf(1, root.optInt("current_key_version", 1))
+                HgZeroKnowledgeE2ee.setCurrentRoomVersion(chatId, currentVer)
+
+                val memberDevices = mutableListOf<HgZeroKnowledgeE2ee.PeerDeviceKey>()
+                root.optJSONArray("members")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val m = arr.optJSONObject(i) ?: continue
+                        val uid = m.optString("user_id").ifBlank { m.optString("id") }
+                        val devId = m.optString("device_id")
+                        val pub = m.optString("public_key")
+                        if (uid.isNotBlank() && devId.isNotBlank() && pub.isNotBlank()) {
+                            memberDevices.add(HgZeroKnowledgeE2ee.PeerDeviceKey(uid, devId, pub))
+                        }
+                    }
+                }
+                val trustedMembers = HgZeroKnowledgeE2ee.verifyAndPinDevices(ctx, chatId, memberDevices)
+                val allowedSenderPubs = HashSet<String>().apply {
+                    add(HgZeroKnowledgeE2ee.exportPublicKeySpkiB64(ctx))
+                    trustedMembers.forEach { add(it.publicKey) }
+                }
+
+                val allEnvs = mutableListOf<JSONObject>()
+                root.optJSONArray("keys")?.let { arr ->
+                    for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { allEnvs.add(it) }
+                }
+                (root.optJSONObject("key") ?: root.optJSONObject("room_key"))?.let { allEnvs.add(it) }
+
+                for (envObj in allEnvs) {
+                    val wrapped = envObj.optString("encrypted_room_key")
+                    if (wrapped.isBlank()) continue
+                    val envVer = maxOf(1, envObj.optInt("key_version", 1))
+                    if (HgZeroKnowledgeE2ee.getCachedRoomKey(ctx, chatId, envVer) == null) {
+                        HgZeroKnowledgeE2ee.unwrapAndStoreRoomKey(
+                            ctx,
+                            chatId,
+                            wrapped,
+                            envVer,
+                            if (allowedSenderPubs.size > 1) allowedSenderPubs else emptySet()
+                        )
+                    }
+                }
+
+                val currentKey = HgZeroKnowledgeE2ee.getCachedRoomKey(ctx, chatId, currentVer)
+                if (currentKey != null) {
+                    lastE2eeError = ""
+                    syncPeerEnvelopesIfNeeded(ctx, chatId, currentKey, currentVer, forceResync)
+                    return@withContext true
+                }
+
+                if (root.optBoolean("has_existing_room_key", false)) {
+                    lastE2eeError = "Đang chờ đồng bộ khóa E2EE từ thiết bị khác"
+                    return@withContext false
+                }
+
+                val memberKeysArr = root.optJSONArray("members")
+                    ?: root.optJSONArray("missing_devices")
+                    ?: root.optJSONArray("missing_members")
+                if (memberKeysArr != null && memberKeysArr.length() > 0) {
+                    val peers = mutableListOf<HgZeroKnowledgeE2ee.PeerDeviceKey>()
+                    for (i in 0 until memberKeysArr.length()) {
+                        val item = memberKeysArr.optJSONObject(i) ?: continue
+                        val uid = item.optString("user_id").ifBlank { item.optString("id") }
+                        val devId = item.optString("device_id")
+                        val pub = item.optString("public_key")
+                        if (uid.isNotBlank() && devId.isNotBlank() && pub.isNotBlank()) {
+                            peers.add(HgZeroKnowledgeE2ee.PeerDeviceKey(uid, devId, pub))
+                        }
+                    }
+                    if (peers.isNotEmpty()) {
+                        val myUid = getCachedMe()?.id.orEmpty()
+                        val myDevId = store.getOrCreateDeviceId()
+                        val envelopes = HgZeroKnowledgeE2ee.createAndWrapRoomKeyEnvelopes(
+                            context = ctx,
+                            chatId = chatId,
+                            peerDevices = peers,
+                            keyVersion = currentVer,
+                            myUserId = myUid,
+                            myDeviceId = myDevId
+                        )
+                        if (envelopes.length() > 0) {
+                            val postBody = JSONObject().apply {
+                                put("envelopes", envelopes)
+                                put("key_version", currentVer)
+                            }.toString().toRequestBody(jsonMedia)
+                            val postReq = Request.Builder()
+                                .url("${BuildConfig.BASE_URL}/api/chats/$encId/e2ee-key")
+                                .post(postBody)
+                                .build()
+                            okHttp.newCall(postReq).execute().use { postResp ->
+                                val postRaw = postResp.body?.string().orEmpty()
+                                val postJson = runCatching { JSONObject(postRaw) }.getOrNull()
+                                val canonicalObj = postJson?.optJSONObject("key") ?: postJson?.optJSONObject("room_key")
+                                val canonicalEnv = canonicalObj?.optString("encrypted_room_key").orEmpty()
+                                if (canonicalEnv.isNotBlank()) {
+                                    val canonicalVer = maxOf(1, canonicalObj?.optInt("key_version", currentVer) ?: currentVer)
+                                    HgZeroKnowledgeE2ee.unwrapAndStoreRoomKey(
+                                        ctx,
+                                        chatId,
+                                        canonicalEnv,
+                                        canonicalVer,
+                                        if (allowedSenderPubs.size > 1) allowedSenderPubs else emptySet()
+                                    )
+                                } else if (!postResp.isSuccessful || postJson?.optBoolean("ok", true) == false) {
+                                    HgZeroKnowledgeE2ee.evictRoomKey(ctx, chatId)
+                                    lastE2eeError = postJson?.optString("error").orEmpty()
+                                        .ifBlank { "Đang chờ đồng bộ khóa E2EE từ thiết bị khác" }
+                                    return@withContext false
+                                }
+                            }
+                            val ready = HgZeroKnowledgeE2ee.getCachedRoomKey(ctx, chatId, currentVer) != null
+                            if (ready) lastE2eeError = ""
+                            return@withContext ready
+                        }
+                    }
+                }
+                false
+            }
         }.getOrDefault(false)
     }
 
@@ -343,13 +783,29 @@ class HgApiClient(private val store: EncryptedTokenStore) {
                     val dname = m.optString("display_name", m.optString("username", ""))
                     if (uid.isNotEmpty() && dname.isNotEmpty()) nameMap[uid] = dname
                 }
+                ensureChatE2eeReady(chatId)
+                val ctx = appContext()
+                var retriedRoomKey = false
                 List(arr.length()) { i ->
                     val parsed = ChatMessage.fromJson(arr.getJSONObject(i))
-                    if (parsed.senderName.isBlank() && nameMap.containsKey(parsed.senderId)) {
-                        parsed.copy(senderName = nameMap[parsed.senderId].orEmpty())
+                    val hydrated = if ((parsed.content.startsWith(HgZeroKnowledgeE2ee.E2EE_FILE_PREFIX) || parsed.content.startsWith(HgZeroKnowledgeE2ee.E2EE_FILE_PREFIX_V2))) {
+                        hydrateIncomingMessage(chatId, parsed)
                     } else {
-                        parsed
+                        var decryptedContent = decryptMessageContent(chatId, parsed.content)
+                        if ((decryptedContent.startsWith("[Không giải mã được") || decryptedContent.startsWith("[Tin nhắn mã hóa E2EE")) && !retriedRoomKey && ctx != null) {
+                            retriedRoomKey = true
+                            if (ensureChatE2eeReady(chatId, forceResync = true)) {
+                                decryptedContent = decryptMessageContent(chatId, parsed.content)
+                            }
+                        }
+                        parsed.copy(content = decryptedContent)
                     }
+                    val resolvedName = if (hydrated.senderName.isBlank() && nameMap.containsKey(hydrated.senderId)) {
+                        nameMap[hydrated.senderId].orEmpty()
+                    } else {
+                        hydrated.senderName
+                    }
+                    hydrated.copy(senderName = resolvedName)
                 }
             }
         }.getOrDefault(emptyList())
@@ -362,9 +818,20 @@ class HgApiClient(private val store: EncryptedTokenStore) {
         msgType: String = "text"
     ): ChatMessage? = withContext(Dispatchers.IO) {
         runCatching {
+            val ctx = appContext()
+            val myUid = getCachedMe()?.id.orEmpty()
+            val myDevId = store.getOrCreateDeviceId()
+            val wireContent = if (msgType == "text" || msgType == "location") {
+                if (ctx == null || !ensureChatE2eeReady(chatId)) return@withContext null
+                val enc = HgZeroKnowledgeE2ee.encryptTextStrict(ctx, chatId, content, myUid, myDevId) ?: return@withContext null
+                if (!enc.startsWith(HgZeroKnowledgeE2ee.E2EE_TEXT_PREFIX_V3) && !enc.startsWith(HgZeroKnowledgeE2ee.E2EE_TEXT_PREFIX_V2) && !enc.startsWith(HgZeroKnowledgeE2ee.E2EE_TEXT_PREFIX)) return@withContext null
+                enc
+            } else {
+                content
+            }
             val encId = URLEncoder.encode(chatId, "UTF-8")
             val payload = JSONObject().apply {
-                put("content", content)
+                put("content", wireContent)
                 put("msg_type", msgType)
                 if (replyToId.isNotEmpty()) put("reply_to_id", replyToId)
             }
@@ -376,18 +843,76 @@ class HgApiClient(private val store: EncryptedTokenStore) {
                 if (!res.isSuccessful) return@withContext null
                 val root = JSONObject(res.body?.string().orEmpty())
                 val msgObj = root.optJSONObject("message") ?: return@withContext null
-                ChatMessage.fromJson(msgObj)
+                val created = ChatMessage.fromJson(msgObj)
+                if (ctx != null && HgZeroKnowledgeE2ee.shouldAutoRotateEpoch(ctx, chatId, myUid, myDevId)) {
+                    runCatching { bumpRoomEpochVersion(ctx, chatId) }
+                }
+                created.copy(content = decryptMessageContent(chatId, created.content))
             }
         }.getOrNull()
     }
 
-    suspend fun editMessage(msgId: String, content: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun fetchChatSafetyFingerprint(chatId: String, currentUserId: String): String = withContext(Dispatchers.IO) {
         runCatching {
+            val ctx = appContext()
+            val encId = URLEncoder.encode(chatId, "UTF-8")
+            val req = Request.Builder().url("${BuildConfig.BASE_URL}/api/chats/$encId/e2ee-key").get().build()
+            val keyPairs = sortedMapOf<String, String>()
+            val myDevId = store.getOrCreateDeviceId()
+            if (ctx != null && currentUserId.isNotBlank()) {
+                keyPairs["$currentUserId:$myDevId"] = HgZeroKnowledgeE2ee.exportPublicKeySpkiB64(ctx)
+            }
+            okHttp.newCall(req).execute().use { res ->
+                if (res.isSuccessful) {
+                    val root = JSONObject(res.body?.string().orEmpty())
+                    val lists = listOfNotNull(root.optJSONArray("missing_devices"), root.optJSONArray("members"))
+                    for (arr in lists) {
+                        for (i in 0 until arr.length()) {
+                            val item = arr.optJSONObject(i) ?: continue
+                            val uid = item.optString("user_id")
+                            val devId = item.optString("device_id")
+                            val pub = item.optString("public_key")
+                            if (uid.isNotBlank() && devId.isNotBlank() && pub.isNotBlank()) {
+                                keyPairs["$uid:$devId"] = pub
+                            }
+                        }
+                    }
+                }
+            }
+            val canonical = if (keyPairs.isNotEmpty()) {
+                keyPairs.entries.joinToString("|") { "${it.key}:${it.value}" }
+            } else {
+                "$chatId:$currentUserId:$myDevId"
+            }
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("HGCHAT_E2EE_V2:$chatId|$canonical".toByteArray(Charsets.UTF_8))
+            val nums = (0 until 12).map { idx ->
+                val v = ((digest[idx * 2].toInt() and 0xFF) shl 8) or (digest[idx * 2 + 1].toInt() and 0xFF)
+                String.format(java.util.Locale.US, "%05d", v % 100000)
+            }
+            nums.chunked(4).joinToString("\n") { it.joinToString("  ") }
+        }.getOrElse { err -> err.message?.takeIf { it.isNotBlank() } ?: "Lỗi đồng bộ khóa — không thể tính mã xác minh" }
+    }
+
+    suspend fun editMessage(msgId: String, content: String, chatId: String = ""): ChatMessage? = withContext(Dispatchers.IO) {
+        runCatching {
+            if (chatId.isBlank()) return@withContext null
+            val ctx = appContext() ?: return@withContext null
+            if (!ensureChatE2eeReady(chatId)) return@withContext null
+            val myUid = getCachedMe()?.id.orEmpty()
+            val myDevId = store.getOrCreateDeviceId()
+            val wireContent = HgZeroKnowledgeE2ee.encryptTextStrict(ctx, chatId, content, myUid, myDevId)
+                ?: return@withContext null
             val encId = URLEncoder.encode(msgId, "UTF-8")
-            val body = JSONObject().apply { put("content", content) }.toString().toRequestBody(jsonMedia)
+            val body = JSONObject().apply { put("content", wireContent) }.toString().toRequestBody(jsonMedia)
             val req = Request.Builder().url("${BuildConfig.BASE_URL}/api/messages/$encId").put(body).build()
-            okHttp.newCall(req).execute().use { it.isSuccessful }
-        }.getOrDefault(false)
+            okHttp.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@withContext null
+                val root = JSONObject(res.body?.string().orEmpty())
+                val msgObj = root.optJSONObject("message") ?: return@withContext null
+                hydrateIncomingMessage(chatId, ChatMessage.fromJson(msgObj))
+            }
+        }.getOrNull()
     }
 
     suspend fun reactMessage(msgId: String, emoji: String): String? = withContext(Dispatchers.IO) {
@@ -584,7 +1109,6 @@ class HgApiClient(private val store: EncryptedTokenStore) {
             }.getOrNull()
         }
 
-    
     private val rawMediaHttp: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -606,11 +1130,71 @@ class HgApiClient(private val store: EncryptedTokenStore) {
         return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     }
 
-    suspend fun loadMediaBitmap(mediaKey: String): android.graphics.Bitmap? = withContext(Dispatchers.IO) {
-        if (mediaKey.isBlank()) return@withContext null
-        bitmapCache.get(mediaKey)?.let { return@withContext it }
+    private suspend fun fetchRawMediaBytes(mediaKey: String): ByteArray? = withContext(Dispatchers.IO) {
+        val viewUrl: String = when {
+            mediaKey.startsWith("http://") || mediaKey.startsWith("https://") -> mediaKey
+            else -> resolveMediaViewUrl(mediaKey) ?: return@withContext null
+        }
+        val direct = runCatching {
+            val req = Request.Builder().url(viewUrl).get().build()
+            rawMediaHttp.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) null else res.body?.bytes()
+            }
+        }.getOrNull()
+        if (direct != null && direct.isNotEmpty()) return@withContext direct
 
-        // Hỗ trợ đường dẫn file cục bộ (preview ngay khi gửi)
+        val token = getFreshAuthToken(false)
+        if (token.isNotBlank()) {
+            return@withContext runCatching {
+                val req = Request.Builder()
+                    .url(viewUrl)
+                    .header("Authorization", "Bearer $token")
+                    .header("X-Device-Id", store.getOrCreateDeviceId())
+                    .get()
+                    .build()
+                rawMediaHttp.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) null else res.body?.bytes()
+                }
+            }.getOrNull()
+        }
+        null
+    }
+
+    suspend fun downloadAndDecryptMediaToFile(
+        context: android.content.Context,
+        mediaKey: String,
+        chatId: String = "",
+        encryptedMeta: String = "",
+        fallbackName: String = "attachment.bin"
+    ): java.io.File? = withContext(Dispatchers.IO) {
+        if (mediaKey.isBlank()) return@withContext null
+        val rawBytes = fetchRawMediaBytes(mediaKey) ?: return@withContext null
+        if ((encryptedMeta.startsWith(HgZeroKnowledgeE2ee.E2EE_FILE_PREFIX) || encryptedMeta.startsWith(HgZeroKnowledgeE2ee.E2EE_FILE_PREFIX_V2)) && chatId.isNotBlank()) {
+            if (HgZeroKnowledgeE2ee.getCachedRoomKey(context, chatId) == null) {
+                ensureChatE2eeReady(chatId)
+            }
+            val env = HgZeroKnowledgeE2ee.parseFileEnvelope(context, chatId, encryptedMeta) ?: return@withContext null
+            val plainBytes = runCatching { HgZeroKnowledgeE2ee.decryptFileBytes(rawBytes, env) }.getOrNull() ?: return@withContext null
+            val safeName = env.name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { fallbackName }
+            val outFile = java.io.File(context.cacheDir, "dec_${mediaKey.hashCode()}_$safeName")
+            outFile.writeBytes(plainBytes)
+            return@withContext outFile
+        }
+        val safeName = fallbackName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "media.bin" }
+        val outFile = java.io.File(context.cacheDir, "raw_${mediaKey.hashCode()}_$safeName")
+        outFile.writeBytes(rawBytes)
+        outFile
+    }
+
+    suspend fun loadMediaBitmap(
+        mediaKey: String,
+        chatId: String = "",
+        encryptedMeta: String = ""
+    ): android.graphics.Bitmap? = withContext(Dispatchers.IO) {
+        if (mediaKey.isBlank()) return@withContext null
+        val cacheKey = "$mediaKey:$encryptedMeta"
+        bitmapCache.get(cacheKey)?.let { return@withContext it }
+
         if (mediaKey.startsWith("file://") || mediaKey.startsWith("/")) {
             val localPath = mediaKey.removePrefix("file://")
             val f = java.io.File(localPath)
@@ -623,59 +1207,43 @@ class HgApiClient(private val store: EncryptedTokenStore) {
             }
         }
 
-        val viewUrl: String = when {
-            mediaKey.startsWith("http://") || mediaKey.startsWith("https://") -> mediaKey
-            mediaKey.startsWith("/") -> "${BuildConfig.BASE_URL}$mediaKey"
-            else -> resolveMediaViewUrl(mediaKey) ?: return@withContext null
+        val rawKey = if (mediaKey.startsWith("/") && !java.io.File(mediaKey).exists()) {
+            "${BuildConfig.BASE_URL}$mediaKey"
+        } else {
+            mediaKey
         }
-
-        // Thử tải trực tiếp (presigned R2 / public URL)
-        val directBmp = runCatching {
-            val req = Request.Builder().url(viewUrl).get().build()
-            rawMediaHttp.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@use null
-                val bytes = res.body?.bytes() ?: return@use null
-                decodeBoundedBitmap(bytes)
+        val fetchedBytes = fetchRawMediaBytes(rawKey) ?: return@withContext null
+        val plainBytes = if ((encryptedMeta.startsWith(HgZeroKnowledgeE2ee.E2EE_FILE_PREFIX) || encryptedMeta.startsWith(HgZeroKnowledgeE2ee.E2EE_FILE_PREFIX_V2)) && chatId.isNotBlank()) {
+            val ctx = appContext() ?: return@withContext null
+            if (HgZeroKnowledgeE2ee.getCachedRoomKey(ctx, chatId) == null) {
+                ensureChatE2eeReady(chatId)
             }
-        }.getOrNull()
-        if (directBmp != null) {
-            bitmapCache.put(mediaKey, directBmp)
-            return@withContext directBmp
-        }
-
-        // Thử lại kèm Authorization Bearer nếu endpoint media yêu cầu xác thực
-        val token = getFreshAuthToken(false)
-        if (token.isNotBlank()) {
-            val authBmp = runCatching {
-                val req = Request.Builder()
-                    .url(viewUrl)
-                    .header("Authorization", "Bearer $token")
-                    .header("X-Device-Id", store.getOrCreateDeviceId())
-                    .get()
-                    .build()
-                rawMediaHttp.newCall(req).execute().use { res ->
-                    if (!res.isSuccessful) return@use null
-                    val bytes = res.body?.bytes() ?: return@use null
-                    decodeBoundedBitmap(bytes)
+            var env = HgZeroKnowledgeE2ee.parseFileEnvelope(ctx, chatId, encryptedMeta)
+            if (env == null) {
+                if (ensureChatE2eeReady(chatId, forceResync = true)) {
+                    env = HgZeroKnowledgeE2ee.parseFileEnvelope(ctx, chatId, encryptedMeta)
                 }
-            }.getOrNull()
-            if (authBmp != null) {
-                bitmapCache.put(mediaKey, authBmp)
-                return@withContext authBmp
             }
+            if (env == null) return@withContext null
+            runCatching { HgZeroKnowledgeE2ee.decryptFileBytes(fetchedBytes, env) }.getOrNull() ?: return@withContext null
+        } else {
+            fetchedBytes
+        }
+        val bmp = runCatching { decodeBoundedBitmap(plainBytes) }.getOrNull()
+        if (bmp != null) {
+            bitmapCache.put(cacheKey, bmp)
+            return@withContext bmp
         }
         null
     }
 
     suspend fun fetchAccountSecurityBundle(): AccountSecurityBundle? = withContext(Dispatchers.IO) {
         runCatching {
-            val token = getFreshAuthToken(false)
             val req = Request.Builder()
                 .url("${BuildConfig.BASE_URL}/api/me")
-                .header("Authorization", "Bearer $token")
                 .get()
                 .build()
-            rawMediaHttp.newCall(req).execute().use { res ->
+            okHttp.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@withContext null
                 val root = JSONObject(res.body?.string().orEmpty())
                 val u = root.optJSONObject("user") ?: JSONObject()
@@ -735,7 +1303,6 @@ class HgApiClient(private val store: EncryptedTokenStore) {
         hideOnlineStatus: Boolean? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val token = getFreshAuthToken(false)
             val payload = JSONObject().apply {
                 if (displayName != null) put("display_name", displayName.trim())
                 if (username != null) put("username", username.trim())
@@ -747,10 +1314,9 @@ class HgApiClient(private val store: EncryptedTokenStore) {
             }
             val req = Request.Builder()
                 .url("${BuildConfig.BASE_URL}/api/settings")
-                .header("Authorization", "Bearer $token")
-                .put(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .put(payload.toString().toRequestBody(jsonMedia))
                 .build()
-            rawMediaHttp.newCall(req).execute().use { res ->
+            okHttp.newCall(req).execute().use { res ->
                 val raw = res.body?.string().orEmpty()
                 if (res.isSuccessful) {
                     "Đã lưu cập nhật"
@@ -814,7 +1380,6 @@ class HgApiClient(private val store: EncryptedTokenStore) {
             rawMediaHttp.newCall(req).execute().use { it.isSuccessful }
         }.getOrDefault(false)
     }
-
 
     suspend fun uploadAvatar(jpegBytes: ByteArray): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
@@ -976,5 +1541,4 @@ class HgApiClient(private val store: EncryptedTokenStore) {
             }
         }.getOrNull()
     }
-
 }

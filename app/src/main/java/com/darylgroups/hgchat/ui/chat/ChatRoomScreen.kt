@@ -1,4 +1,5 @@
 package com.darylgroups.hgchat.ui.chat
+import com.darylgroups.hgchat.crypto.HgZeroKnowledgeE2ee
 
 import android.Manifest
 import android.content.ContentValues
@@ -96,6 +97,7 @@ import com.darylgroups.hgchat.data.crypto.HgCryptoEngine
 import com.darylgroups.hgchat.data.model.ChatMessage
 import com.darylgroups.hgchat.data.model.ChatSummary
 import com.darylgroups.hgchat.data.ws.HgProtoSocket
+import com.darylgroups.hgchat.data.ws.HgRealtimeBus
 import com.darylgroups.hgchat.media.MediaUploadWorker
 import com.darylgroups.hgchat.ui.theme.*
 import kotlinx.coroutines.Dispatchers
@@ -121,6 +123,8 @@ fun ChatRoomScreen(
 ) {
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
     var loadingHistory by remember { mutableStateOf(true) }
+    var e2eeVerified by remember { mutableStateOf(false) }
+    var e2eeKeyChanged by remember { mutableStateOf(false) }
     var inputText by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var peerTypingName by remember { mutableStateOf("") }
@@ -140,6 +144,7 @@ fun ChatRoomScreen(
     var statusBanner by remember { mutableStateOf("") }
     var statusIsSuccess by remember { mutableStateOf(false) }
     var previewMediaKey by remember { mutableStateOf<String?>(null) }
+    var previewEncryptedMeta by remember { mutableStateOf("") }
     var peerSeenLastMsgId by remember { mutableStateOf("") }
 
     // Single-stream voice playback state
@@ -180,10 +185,14 @@ fun ChatRoomScreen(
         stopAudioPlayback()
         if (msg.mediaKey.isBlank()) return
         scope.launch {
-            val url = apiClient.resolveMediaViewUrl(msg.mediaKey) ?: return@launch
+            val decFile = if ((msg.encryptedMeta.startsWith(HgZeroKnowledgeE2ee.E2EE_FILE_PREFIX) || msg.encryptedMeta.startsWith(HgZeroKnowledgeE2ee.E2EE_FILE_PREFIX_V2))) {
+                apiClient.downloadAndDecryptMediaToFile(context, msg.mediaKey, chat.id, msg.encryptedMeta, "voice.m4a")
+            } else null
+            val url = if (decFile == null) apiClient.resolveMediaViewUrl(msg.mediaKey) else null
+            if (decFile == null && url.isNullOrBlank()) return@launch
             runCatching {
                 val mp = MediaPlayer().apply {
-                    setDataSource(url)
+                    if (decFile != null) setDataSource(decFile.absolutePath) else setDataSource(url!!)
                     setOnCompletionListener {
                         stopAudioPlayback()
                     }
@@ -541,7 +550,18 @@ fun ChatRoomScreen(
                 WorkInfo.State.SUCCEEDED -> {
                     activeUploadId = null
                     messages = apiClient.fetchMessages(chat.id)
-                    messages.lastOrNull()?.let { apiClient.markRead(chat.id, it.id) }
+                    messages.lastOrNull()?.let { last ->
+                        apiClient.markRead(chat.id, last.id)
+                        socketRef?.sendJson(
+                            HgCryptoEngine.OP_EPHEMERAL,
+                            JSONObject().apply {
+                                put("type", "read_receipt")
+                                put("user_id", currentUserId)
+                                put("last_read_msg_id", last.id)
+                            }
+                        )
+                    }
+                    runCatching { listState.animateScrollToItem(0) }
                     break
                 }
                 WorkInfo.State.FAILED, WorkInfo.State.CANCELLED -> {
@@ -574,35 +594,135 @@ fun ChatRoomScreen(
         }
     }
 
+    DisposableEffect(chat.id) {
+        HgRealtimeBus.activeChatId = chat.id
+        onDispose {
+            if (HgRealtimeBus.activeChatId == chat.id) {
+                HgRealtimeBus.activeChatId = ""
+            }
+        }
+    }
+
     LaunchedEffect(chat.id) {
         apiClient.getFreshAuthToken(false)
         loadingHistory = true
         val loaded = apiClient.fetchMessages(chat.id)
+        e2eeVerified = apiClient.getRoomE2eeStatus(chat.id) == "verified"
+        e2eeKeyChanged = apiClient.getRoomE2eeStatus(chat.id) == "key_changed"
         messages = loaded
         loadingHistory = false
-        loaded.lastOrNull()?.let { apiClient.markRead(chat.id, it.id) }
+        loaded.lastOrNull()?.let { last ->
+                    apiClient.markRead(chat.id, last.id)
+                    socketRef?.sendJson(
+                        HgCryptoEngine.OP_EPHEMERAL,
+                        JSONObject().apply {
+                            put("type", "read_receipt")
+                            put("user_id", currentUserId)
+                            put("last_read_msg_id", last.id)
+                        }
+                    )
+                }
+
+        suspend fun syncLatestMessages() {
+            val synced = apiClient.fetchMessages(chat.id)
+            if (synced.isEmpty()) return
+            e2eeVerified = apiClient.getRoomE2eeStatus(chat.id) == "verified"
+        e2eeKeyChanged = apiClient.getRoomE2eeStatus(chat.id) == "key_changed"
+            val existingMap = messages.associateBy { it.id }
+            val hasNew = synced.any { !existingMap.containsKey(it.id) }
+            val merged = LinkedHashMap<String, ChatMessage>()
+            for (m in messages) merged[m.id] = m
+            for (m in synced) {
+                val prev = existingMap[m.id]
+                merged[m.id] = if (prev != null && m.content.startsWith("[")) prev else m
+            }
+            messages = merged.values.toList()
+            synced.lastOrNull()?.let {
+                if (it.senderId != currentUserId) apiClient.markRead(chat.id, it.id)
+                        socketRef?.sendJson(
+                            HgCryptoEngine.OP_EPHEMERAL,
+                            JSONObject().apply {
+                                put("type", "read_receipt")
+                                put("user_id", currentUserId)
+                                put("last_read_msg_id", it.id)
+                            }
+                        )
+            }
+            if (hasNew && listState.firstVisibleItemIndex <= 2) {
+                runCatching { listState.animateScrollToItem(0) }
+            }
+        }
+
+        val fcmSyncJob = scope.launch {
+            HgRealtimeBus.chatRefreshFlow.collect { targetChatId ->
+                if (targetChatId == chat.id) {
+                    syncLatestMessages()
+                }
+            }
+        }
+
+        var roomWsConnected = false
+        val fallbackPollJob = scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(if (roomWsConnected) 10_000L else 2_500L)
+                syncLatestMessages()
+            }
+        }
+
+        fun handleIncomingChatMessage(msgObj: JSONObject) {
+            val rawIncoming = ChatMessage.fromJson(msgObj)
+            if (rawIncoming.id.isBlank()) return
+            scope.launch {
+                val incoming = apiClient.hydrateIncomingMessage(chat.id, rawIncoming)
+                e2eeVerified = apiClient.getRoomE2eeStatus(chat.id) == "verified"
+        e2eeKeyChanged = apiClient.getRoomE2eeStatus(chat.id) == "key_changed"
+                val isNew = messages.none { it.id == incoming.id }
+                if (isNew) {
+                    messages = messages + incoming
+                    if (listState.firstVisibleItemIndex <= 2) {
+                        runCatching { listState.animateScrollToItem(0) }
+                    }
+                } else {
+                    messages = messages.map { if (it.id == incoming.id) incoming else it }
+                }
+                if (incoming.senderId != currentUserId) {
+                    apiClient.markRead(chat.id, incoming.id)
+                        socketRef?.sendJson(
+                            HgCryptoEngine.OP_EPHEMERAL,
+                            JSONObject().apply {
+                                put("type", "read_receipt")
+                                put("user_id", currentUserId)
+                                put("last_read_msg_id", incoming.id)
+                            }
+                        )
+                }
+            }
+        }
 
         val sock = apiClient.openChatRoomSocket(
             chatId = chat.id,
+            onState = { connected -> roomWsConnected = connected },
             onPacket = { pkt ->
-                when (pkt.optString("type")) {
-                    "chat_message" -> {
+                val pktType = pkt.optString("type").ifBlank { pkt.optString("event") }
+                when (pktType) {
+                    "chat_message", "new_message" -> {
                         val msgObj = pkt.optJSONObject("message")
-                        if (msgObj != null) {
-                            val incoming = ChatMessage.fromJson(msgObj)
-                            if (messages.none { it.id == incoming.id }) {
-                                messages = messages + incoming
-                                if (incoming.senderId != currentUserId) {
-                                    scope.launch { apiClient.markRead(chat.id, incoming.id) }
-                                }
-                            }
-                        }
+                        if (msgObj != null) handleIncomingChatMessage(msgObj)
                     }
                     "message_edited" -> {
-                        val mid = pkt.optString("msg_id")
-                        val txt = pkt.optString("content")
-                        if (mid.isNotEmpty() && txt.isNotEmpty()) {
-                            messages = messages.map { if (it.id == mid) it.copy(content = txt) else it }
+                        val msgObj = pkt.optJSONObject("message")
+                        if (msgObj != null) {
+                            scope.launch {
+                                val hydrated = apiClient.hydrateIncomingMessage(chat.id, ChatMessage.fromJson(msgObj))
+                                messages = messages.map { if (it.id == hydrated.id) hydrated else it }
+                            }
+                        } else {
+                            val mid = pkt.optString("msg_id")
+                            val txt = pkt.optString("content")
+                            if (mid.isNotEmpty() && txt.isNotEmpty()) {
+                                val decTxt = apiClient.decryptMessageContent(chat.id, txt)
+                                messages = messages.map { if (it.id == mid) it.copy(content = decTxt) else it }
+                            }
                         }
                     }
                     "message_reacted" -> {
@@ -628,7 +748,7 @@ fun ChatRoomScreen(
                             }
                         }
                     }
-                    "mark_read" -> {
+                    "mark_read", "read_receipt" -> {
                         if (pkt.optString("user_id") != currentUserId) {
                             val seenId = pkt.optString("last_read_msg_id")
                             if (seenId.isNotEmpty()) peerSeenLastMsgId = seenId
@@ -639,14 +759,115 @@ fun ChatRoomScreen(
                             peerTypingName = pkt.optString("display_name", "Đang nhập...")
                         }
                     }
+                    "e2ee_key_request" -> {
+                        if (pkt.optString("sender_id") != currentUserId) {
+                            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                val synced = apiClient.ensureChatE2eeReady(chat.id, forceResync = true)
+                                if (synced) {
+                                    socketRef?.sendJson(HgCryptoEngine.OP_EPHEMERAL, org.json.JSONObject().put("type", "e2ee_key_updated").put("chat_id", chat.id))
+                                }
+                            }
+                        }
+                    }
+                    "e2ee_key_updated" -> {
+                        if (pkt.optString("sender_id") != currentUserId) {
+                            scope.launch {
+                                apiClient.ensureChatE2eeReady(chat.id, forceResync = false)
+                                e2eeVerified = apiClient.getRoomE2eeStatus(chat.id) == "verified"
+        e2eeKeyChanged = apiClient.getRoomE2eeStatus(chat.id) == "key_changed"
+                                val synced = apiClient.fetchMessages(chat.id)
+                                if (synced.isNotEmpty()) {
+                                    val existingMap = messages.associateBy { it.id }
+                                    val merged = LinkedHashMap<String, ChatMessage>()
+                                    for (m in messages) merged[m.id] = m
+                                    for (m in synced) {
+                                        val prev = existingMap[m.id]
+                                        merged[m.id] = if (prev != null && m.content.startsWith("[")) prev else m
+                                    }
+                                    messages = merged.values.toList()
+                                }
+                            }
+                        }
+                    }
+                    "e2ee_key_rotation" -> {
+                        val rotChatId = pkt.optString("chat_id")
+                        if (rotChatId.isBlank() || rotChatId == chat.id) {
+                            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                val rotated = apiClient.rotateChatE2eeKey(chat.id)
+                                if (rotated) {
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                        e2eeVerified = apiClient.getRoomE2eeStatus(chat.id) == "verified"
+        e2eeKeyChanged = apiClient.getRoomE2eeStatus(chat.id) == "key_changed"
+                                    }
+                                    socketRef?.sendJson(
+                                        HgCryptoEngine.OP_EPHEMERAL,
+                                        org.json.JSONObject()
+                                            .put("type", "e2ee_key_updated")
+                                            .put("chat_id", chat.id)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         )
+        sock.setOnReconnectedListener {
+            scope.launch {
+                val synced = apiClient.fetchMessages(chat.id)
+                if (synced.isNotEmpty()) {
+                    val existingMap = messages.associateBy { it.id }
+                    val merged = LinkedHashMap<String, ChatMessage>()
+                    for (m in messages) merged[m.id] = m
+                    for (m in synced) {
+                        val prev = existingMap[m.id]
+                        merged[m.id] = if (prev != null && !m.content.startsWith("[")) m else (prev ?: m)
+                    }
+                    messages = merged.values.toList()
+                    synced.lastOrNull()?.let {
+                        if (it.senderId != currentUserId) apiClient.markRead(chat.id, it.id)
+                        socketRef?.sendJson(
+                            HgCryptoEngine.OP_EPHEMERAL,
+                            JSONObject().apply {
+                                put("type", "read_receipt")
+                                put("user_id", currentUserId)
+                                put("last_read_msg_id", it.id)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        val inboxBusJob = scope.launch {
+            HgRealtimeBus.inboxPacketsFlow.collect { raw ->
+                val pkt = runCatching { JSONObject(raw) }.getOrNull() ?: return@collect
+                val ev = pkt.optString("event").ifBlank { pkt.optString("type") }
+                val targetChatId = pkt.optString("chat_id")
+                if (ev == "new_message" || ev == "chat_message") {
+                    val msgObj = pkt.optJSONObject("message")
+                    val msgChatId = msgObj?.optString("chat_id").orEmpty()
+                    if (msgObj != null && (targetChatId == chat.id || msgChatId == chat.id)) {
+                        handleIncomingChatMessage(msgObj)
+                    }
+                } else if (ev == "e2ee_key_rotation" && (targetChatId.isBlank() || targetChatId == chat.id)) {
+                    scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        apiClient.rotateChatE2eeKey(chat.id)
+                    }
+                } else if (ev == "e2ee_key_request" && targetChatId == chat.id && pkt.optString("sender_id") != currentUserId) {
+                    scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        apiClient.ensureChatE2eeReady(chat.id, forceResync = true)
+                    }
+                }
+            }
+        }
         sock.connect()
         socketRef = sock
         try {
             kotlinx.coroutines.awaitCancellation()
         } finally {
+            fcmSyncJob.cancel()
+            fallbackPollJob.cancel()
+            inboxBusJob.cancel()
             sock.close()
             socketRef = null
         }
@@ -709,6 +930,38 @@ fun ChatRoomScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                        if (e2eeKeyChanged) {
+                            Spacer(Modifier.width(6.dp))
+                            Surface(
+                                onClick = { showSecuritySheet = true },
+                                color = HgDangerRose.copy(alpha = 0.22f),
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, HgDangerRose.copy(alpha = 0.55f))
+                            ) {
+                                Text(
+                                    text = "⚠️ ĐỔI KHÓA",
+                                    color = HgDangerRose,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        } else if (e2eeVerified) {
+                            Spacer(Modifier.width(6.dp))
+                            Surface(
+                                color = HgAccentEmerald.copy(alpha = 0.18f),
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, HgAccentEmerald.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = "E2EE",
+                                    color = HgAccentEmerald,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
                                 val sub = when {
                                     peerTypingName.isNotEmpty() -> "$peerTypingName đang nhập..."
                                     chat.peerOnline -> "Đang hoạt động"
@@ -1040,28 +1293,51 @@ fun ChatRoomScreen(
                                         if (text.isEmpty() || sending) return@Surface
                                         val editObj = editingTarget
                                         val repId = replyTarget?.id.orEmpty()
-                                        inputText = ""
-                                        replyTarget = null
-                                        editingTarget = null
                                         sending = true
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         scope.launch {
                                             if (editObj != null) {
-                                                if (apiClient.editMessage(editObj.id, text)) {
-                                                    messages = messages.map { if (it.id == editObj.id) it.copy(content = text) else it }
+                                                val edited = apiClient.editMessage(editObj.id, text, chatId = chat.id)
+                                                if (edited != null) {
+                                                    inputText = ""
+                                                    editingTarget = null
+                                                    messages = messages.map { if (it.id == editObj.id) edited else it }
                                                     socketRef?.sendJson(
                                                         HgCryptoEngine.OP_EPHEMERAL,
                                                         JSONObject().apply {
                                                             put("type", "message_edited")
-                                                            put("msg_id", editObj.id)
-                                                            put("content", text)
+                                                            put("message", JSONObject().apply {
+                                                                put("id", edited.id)
+                                                                put("chat_id", edited.chatId.ifBlank { chat.id })
+                                                                put("sender_id", edited.senderId)
+                                                                put("content", edited.content)
+                                                                put("msg_type", edited.msgType)
+                                                                put("media_key", edited.mediaKey)
+                                                                put("encrypted_meta", edited.encryptedMeta)
+                                                                put("reactions_json", edited.reactionsJson)
+                                                                put("is_pinned", edited.isPinned)
+                                                                put("created_at", edited.createdAt)
+                                                                put("edited_at", System.currentTimeMillis())
+                                                            })
                                                         }
                                                     )
+                                                } else {
+                                                    statusIsSuccess = false
+                                                    statusBanner = apiClient.lastE2eeError.ifBlank { "Không sửa được tin nhắn do chưa đồng bộ khóa E2EE" }
                                                 }
                                             } else {
                                                 val sent = apiClient.sendTextMessage(chat.id, text, replyToId = repId)
-                                                if (sent != null && messages.none { it.id == sent.id }) {
-                                                    messages = messages + sent
+                                                if (sent != null) {
+                                                    inputText = ""
+                                                    replyTarget = null
+                                                    e2eeVerified = apiClient.getRoomE2eeStatus(chat.id) == "verified"
+        e2eeKeyChanged = apiClient.getRoomE2eeStatus(chat.id) == "key_changed"
+                                                    if (messages.none { it.id == sent.id }) {
+                                                        messages = messages + sent
+                                                    }
+                                                } else {
+                                                    statusIsSuccess = false
+                                                    statusBanner = apiClient.lastE2eeError.ifBlank { "Không gửi được tin nhắn — chưa đồng bộ khóa E2EE" }
                                                 }
                                             }
                                             sending = false
@@ -1137,13 +1413,34 @@ fun ChatRoomScreen(
                                 },
                                 onOpenMedia = { mKey, mType ->
                                     if (mType == "image") {
+                                        previewEncryptedMeta = msg.encryptedMeta
                                         previewMediaKey = mKey
                                     } else {
                                         scope.launch {
-                                            val viewUrl = apiClient.resolveMediaViewUrl(mKey)
-                                            if (!viewUrl.isNullOrBlank()) {
-                                                runCatching {
-                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(viewUrl)))
+                                            if ((msg.encryptedMeta.startsWith(HgZeroKnowledgeE2ee.E2EE_FILE_PREFIX) || msg.encryptedMeta.startsWith(HgZeroKnowledgeE2ee.E2EE_FILE_PREFIX_V2))) {
+                                                statusIsSuccess = true
+                                                statusBanner = "Đang tải và giải mã tệp E2EE..."
+                                                val decFile = apiClient.downloadAndDecryptMediaToFile(
+                                                    context = context,
+                                                    mediaKey = mKey,
+                                                    chatId = chat.id,
+                                                    encryptedMeta = msg.encryptedMeta,
+                                                    fallbackName = msg.content.ifBlank { "tep_giai_ma.bin" }
+                                                )
+                                                if (decFile != null) {
+                                                    val saved = saveDecryptedFileToDownloads(context, decFile)
+                                                    statusIsSuccess = saved
+                                                    statusBanner = if (saved) "Đã giải mã và lưu vào thư mục Tải xuống: ${decFile.name}" else "Không thể lưu tệp đã giải mã"
+                                                } else {
+                                                    statusIsSuccess = false
+                                                    statusBanner = "Không giải mã được tệp trên thiết bị này"
+                                                }
+                                            } else {
+                                                val viewUrl = apiClient.resolveMediaViewUrl(mKey)
+                                                if (!viewUrl.isNullOrBlank()) {
+                                                    runCatching {
+                                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(viewUrl)))
+                                                    }
                                                 }
                                             }
                                         }
@@ -1200,7 +1497,7 @@ fun ChatRoomScreen(
                                 ) {
                                     Icon(Icons.Rounded.Lock, contentDescription = null, tint = HgAccentEmerald, modifier = Modifier.size(13.dp))
                                     Text(
-                                        text = "Mã hóa X25519 • Tự hủy sau ${chat.retentionDays} ngày",
+                                        text = "Mã hóa đầu cuối E2EE • Tự hủy sau ${chat.retentionDays} ngày",
                                         color = HgTextMuted,
                                         fontSize = 11.sp
                                     )
@@ -1304,8 +1601,11 @@ fun ChatRoomScreen(
     }
 
     if (showSecuritySheet) {
-        val safetyCode = remember(chat.id, currentUserId) {
-            buildSafetyFingerprint(chat.id, currentUserId)
+        var safetyCode by remember(chat.id, currentUserId) {
+            mutableStateOf("Đang tính mã xác minh khóa...")
+        }
+        LaunchedEffect(chat.id, currentUserId, showSecuritySheet) {
+            safetyCode = apiClient.fetchChatSafetyFingerprint(chat.id, currentUserId)
         }
         val profile = peerProfile
         val effectiveOnline = profile?.online ?: chat.peerOnline
@@ -1487,7 +1787,7 @@ fun ChatRoomScreen(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = HgAccentEmerald, modifier = Modifier.size(15.dp))
-                                    Text("Safety Fingerprint (X25519)", color = HgPrimarySky, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text("Mã xác minh E2EE (Safety Number)", color = HgPrimarySky, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
                                 TextButton(
                                     onClick = {
@@ -1509,6 +1809,29 @@ fun ChatRoomScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 lineHeight = 20.sp
                             )
+                            if (e2eeKeyChanged) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = "⚠️ Cảnh báo: Khóa công khai của một thiết bị trong phòng vừa thay đổi. Đã chặn gửi khóa mới cho thiết bị đó.",
+                                    color = HgDangerRose,
+                                    fontSize = 11.sp
+                                )
+                                TextButton(
+                                    onClick = {
+                                        apiClient.trustChangedKeysForChat(chat.id)
+                                        e2eeKeyChanged = false
+                                        e2eeVerified = true
+                                        scope.launch {
+                                            apiClient.ensureChatE2eeReady(chat.id, forceResync = true)
+                                            safetyCode = apiClient.fetchChatSafetyFingerprint(chat.id, currentUserId)
+                                        }
+                                        statusIsSuccess = true
+                                        statusBanner = "Đã xác minh và tin cậy khóa thiết bị mới"
+                                    }
+                                ) {
+                                    Text("Xác minh & Tin cậy khóa mới", color = HgAccentEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
                     Spacer(Modifier.height(14.dp))
@@ -1526,8 +1849,8 @@ fun ChatRoomScreen(
             var scale by remember(key) { mutableFloatStateOf(1f) }
             var offset by remember(key) { mutableStateOf(Offset.Zero) }
 
-            LaunchedEffect(key) {
-                fullBmp = apiClient.loadMediaBitmap(key)
+            LaunchedEffect(key, previewEncryptedMeta) {
+                fullBmp = apiClient.loadMediaBitmap(key, chat.id, previewEncryptedMeta)
             }
 
             Box(
@@ -1717,6 +2040,14 @@ fun ChatRoomScreen(
                             val pinnedState = apiClient.pinMessage(target.id)
                             if (pinnedState != null) {
                                 messages = messages.map { if (it.id == target.id) it.copy(isPinned = pinnedState) else it }
+                                socketRef?.sendJson(
+                                    HgCryptoEngine.OP_EPHEMERAL,
+                                    JSONObject().apply {
+                                        put("type", "message_pinned")
+                                        put("msg_id", target.id)
+                                        put("is_pinned", pinnedState)
+                                    }
+                                )
                             }
                         }
                     },
@@ -1844,17 +2175,7 @@ fun ChatRoomScreen(
     }
 }
 
-private fun buildSafetyFingerprint(chatId: String, uid: String): String {
-    return runCatching {
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest("HGCHAT_E2EE:$chatId:$uid".toByteArray(Charsets.UTF_8))
-        val nums = (0 until 12).map { idx ->
-            val v = ((digest[idx * 2].toInt() and 0xFF) shl 8) or (digest[idx * 2 + 1].toInt() and 0xFF)
-            String.format(Locale.US, "%05d", v % 100000)
-        }
-        nums.chunked(4).joinToString("\n") { it.joinToString("  ") }
-    }.getOrDefault("28491  73019  44820  91042\n55109  38274  60912  14830")
-}
+
 
 private fun savePreviewBitmapToGallery(context: Context, bitmap: Bitmap): Boolean {
     return runCatching {
@@ -2060,16 +2381,16 @@ private fun MessageBubbleItem(
             var loadFailed by remember(message.mediaKey) { mutableStateOf(false) }
             var reloadNonce by remember(message.mediaKey) { mutableIntStateOf(0) }
 
-            LaunchedEffect(message.mediaKey, reloadNonce) {
+            LaunchedEffect(message.mediaKey, message.encryptedMeta, reloadNonce) {
                 loadFailed = false
-                var loaded = apiClient.loadMediaBitmap(message.mediaKey)
+                var loaded = apiClient.loadMediaBitmap(message.mediaKey, message.chatId, message.encryptedMeta)
                 if (loaded == null) {
                     delay(600L)
-                    loaded = apiClient.loadMediaBitmap(message.mediaKey)
+                    loaded = apiClient.loadMediaBitmap(message.mediaKey, message.chatId, message.encryptedMeta)
                 }
                 if (loaded == null) {
                     delay(1200L)
-                    loaded = apiClient.loadMediaBitmap(message.mediaKey)
+                    loaded = apiClient.loadMediaBitmap(message.mediaKey, message.chatId, message.encryptedMeta)
                 }
                 if (loaded != null) thumbBmp = loaded else loadFailed = true
             }
@@ -2457,4 +2778,33 @@ private fun parseHgLocationPayload(raw: String): HgParsedLocation? {
         return HgParsedLocation(parts[0], parts[1], "Vị trí được chia sẻ", coordsText)
     }
     return null
+}
+
+
+private fun saveDecryptedFileToDownloads(context: android.content.Context, srcFile: File): Boolean {
+    return runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, srcFile.name)
+                put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/HG-CHAT")
+                put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+            resolver.openOutputStream(uri)?.use { out ->
+                srcFile.inputStream().use { input -> input.copyTo(out) }
+            }
+            values.clear()
+            values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            true
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "HG-CHAT")
+            if (!dir.exists()) dir.mkdirs()
+            val dst = File(dir, srcFile.name)
+            srcFile.copyTo(dst, overwrite = true)
+            true
+        }
+    }.getOrDefault(false)
 }

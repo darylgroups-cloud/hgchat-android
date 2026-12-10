@@ -53,6 +53,7 @@ data class ChatMessage(
     val content: String,
     val msgType: String = "text",
     val mediaKey: String = "",
+    val encryptedMeta: String = "",
     val reactionsJson: String = "{}",
     val isPinned: Int = 0,
     val createdAt: Long = 0L
@@ -68,6 +69,7 @@ data class ChatMessage(
                 content = obj.optString("content", ""),
                 msgType = obj.optString("msg_type", "text"),
                 mediaKey = obj.optString("media_key", ""),
+                encryptedMeta = obj.optString("encrypted_meta", ""),
                 reactionsJson = obj.optString("reactions_json", "{}"),
                 isPinned = obj.optInt("is_pinned", 0),
                 createdAt = obj.optLong("created_at", 0L)
