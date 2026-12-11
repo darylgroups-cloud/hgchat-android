@@ -23,3 +23,5 @@ apply_hg_ui_fixes.py
 *.tmp
 repomix-output*
 .idea/vcs.xml
+README.local.md
+AI_CONTEXT.md
