@@ -404,3 +404,28 @@ suspend fun HgApiClient.ensureChatE2eeReady(
     }.getOrDefault(false)
 }
 
+suspend fun HgApiClient.fetchCloudKeyVault(): JSONObject? = withContext(Dispatchers.IO) {
+    runCatching {
+        val req = Request.Builder().url("${BuildConfig.BASE_URL}/api/e2ee/backup").get().build()
+        okHttp.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@withContext null
+            val root = JSONObject(res.body?.string().orEmpty())
+            if (root.optBoolean("has_backup", false) && !root.isNull("backup")) {
+                root.optJSONObject("backup")
+            } else {
+                null
+            }
+        }
+    }.getOrNull()
+}
+
+suspend fun HgApiClient.uploadCloudKeyVault(payload: JSONObject): JSONObject? = withContext(Dispatchers.IO) {
+    runCatching {
+        val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        val req = Request.Builder().url("${BuildConfig.BASE_URL}/api/e2ee/backup").put(body).build()
+        okHttp.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@withContext null
+            JSONObject(res.body?.string().orEmpty())
+        }
+    }.getOrNull()
+}

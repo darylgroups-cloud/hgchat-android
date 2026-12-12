@@ -79,4 +79,54 @@ class HgZeroKnowledgeE2eeTest {
             ck = nextCk.copyOf()
         }
     }
+
+    @Test
+    fun cloudKeyVaultV3MatchesCrossPlatformVector() {
+        val stream = javaClass.classLoader?.getResourceAsStream("vault_v3_vectors.json")
+        assertNotNull("Thiếu file vault_v3_vectors.json trong test/resources", stream)
+        val root = JSONObject(stream!!.bufferedReader().use { it.readText() })
+
+        val passphrase = root.getString("passphrase")
+        val saltB64 = root.getString("keySaltB64")
+        val derived = HgZeroKnowledgeE2ee.deriveVaultKeyPbkdf2(
+            passphrase = passphrase,
+            salt = b64Decode(saltB64),
+            iterations = root.getInt("iterations")
+        )
+        assertEquals(root.getString("derivedKeyB64"), b64(derived))
+
+        val decrypted = HgZeroKnowledgeE2ee.decryptRoomKeysVaultV3(
+            encryptedVault = root.getString("encryptedVault"),
+            keySaltB64 = saltB64,
+            passphrase = passphrase
+        )
+        val expectedRoomsObj = root.getJSONObject("rooms")
+        assertEquals(expectedRoomsObj.length(), decrypted.size)
+        val keys = expectedRoomsObj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            assertEquals(expectedRoomsObj.getString(k), decrypted[k])
+        }
+
+        val reEncrypted = HgZeroKnowledgeE2ee.encryptRoomKeysVaultV3(
+            roomsMap = decrypted,
+            passphrase = passphrase
+        )
+        val roundtrip = HgZeroKnowledgeE2ee.decryptRoomKeysVaultV3(
+            encryptedVault = reEncrypted.getString("encrypted_vault"),
+            keySaltB64 = reEncrypted.getString("key_salt"),
+            passphrase = passphrase
+        )
+        assertEquals(decrypted, roundtrip)
+
+        try {
+            HgZeroKnowledgeE2ee.decryptRoomKeysVaultV3(
+                encryptedVault = root.getString("encryptedVault"),
+                keySaltB64 = saltB64,
+                passphrase = "HGK1-WRONG-PASS-9999"
+            )
+            fail("Sai mật khẩu khôi phục phải báo lỗi")
+        } catch (_: IllegalArgumentException) {
+        }
+    }
 }

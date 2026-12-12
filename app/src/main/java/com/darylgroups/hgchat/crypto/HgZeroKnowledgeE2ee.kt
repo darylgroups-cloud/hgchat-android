@@ -835,29 +835,40 @@ object HgZeroKnowledgeE2ee {
                         targetVersion = ver
                     )
                 val stored = sp.getString(chainKeyName, null)
-                var curIdx: Int
-                var ckBytes: ByteArray
-                if (!stored.isNullOrBlank() && stored.contains(":")) {
-                    curIdx = stored.substringBefore(":").toIntOrNull() ?: 0
-                    ckBytes = b64Decode(stored.substringAfter(":"))
-                } else {
+                val hasStored = !stored.isNullOrBlank() && stored.contains(":")
+                var curIdx = if (hasStored) stored!!.substringBefore(":").toIntOrNull() ?: 0 else 0
+                val isHistoricalBackfill = hasStored && idx < curIdx
+                var ckBytes: ByteArray = if (isHistoricalBackfill) {
+                    if (idx > 10000) {
+                        return DecryptAttemptResult("[Khóa phiên nhắn tin đã xoay (Forward Secrecy)]")
+                    }
                     curIdx = 0
-                    ckBytes = deriveInitialSenderChainKey(roomKey, chatId, ver, senderUid, senderDev)
+                    deriveInitialSenderChainKey(roomKey, chatId, ver, senderUid, senderDev)
+                } else if (hasStored) {
+                    b64Decode(stored!!.substringAfter(":"))
+                } else {
+                    deriveInitialSenderChainKey(roomKey, chatId, ver, senderUid, senderDev)
                 }
-                if (idx < curIdx || idx - curIdx > 2048) {
+                if (!isHistoricalBackfill && (idx < curIdx || idx - curIdx > 10000)) {
+                    ckBytes.fill(0)
                     return DecryptAttemptResult("[Khóa phiên nhắn tin đã xoay (Forward Secrecy)]")
                 }
                 val ed = sp.edit()
+                val cacheFromIdx = if (idx - curIdx > 64) idx - 64 else curIdx
                 while (curIdx <= idx) {
                     val (stepMk, nextCk) = ratchetStep(ckBytes, curIdx)
                     val stepMkB64 = b64Encode(stepMk)
-                    ed.putString("$MK_V3_PREFIX$chatId:$ver:$senderUid:$senderDev:$curIdx", stepMkB64)
+                    if (curIdx >= cacheFromIdx) {
+                        ed.putString("$MK_V3_PREFIX$chatId:$ver:$senderUid:$senderDev:$curIdx", stepMkB64)
+                    }
                     if (curIdx == idx) mkB64 = stepMkB64
                     stepMk.fill(0)
                     ckBytes = nextCk
                     curIdx += 1
                 }
-                ed.putString(chainKeyName, "$curIdx:${b64Encode(ckBytes)}")
+                if (!isHistoricalBackfill) {
+                    ed.putString(chainKeyName, "$curIdx:${b64Encode(ckBytes)}")
+                }
                 pendingEd = ed
                 ckBytes.fill(0)
             }
@@ -1058,4 +1069,192 @@ object HgZeroKnowledgeE2ee {
         }
         return out.toByteArray()
     }
+
+    private const val VAULT_PREFIX_V3 = "v3:pbkdf2:"
+    private const val VAULT_AAD_V3 = "hg_vault:v3"
+    private const val VAULT_PBKDF2_ITERATIONS = 600_000
+
+    private fun jvmB64Encode(bytes: ByteArray): String =
+        java.util.Base64.getEncoder().encodeToString(bytes)
+
+    private fun jvmB64Decode(str: String): ByteArray {
+        var norm = str.trim().replace("-", "+").replace("_", "/")
+        val rem = norm.length % 4
+        if (rem > 0) norm += "=".repeat(4 - rem)
+        return java.util.Base64.getDecoder().decode(norm)
+    }
+
+    internal fun deriveVaultKeyPbkdf2(
+        passphrase: String,
+        salt: ByteArray,
+        iterations: Int = VAULT_PBKDF2_ITERATIONS
+    ): ByteArray {
+        val cleanPass = passphrase.trim()
+        require(cleanPass.length >= minBackupPassphraseLen) {
+            "Mã khôi phục hoặc mật khẩu E2EE cần tối thiểu $minBackupPassphraseLen ký tự"
+        }
+        val spec = PBEKeySpec(cleanPass.toCharArray(), salt, iterations, 256)
+        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+    }
+
+    internal fun encryptRoomKeysVaultV3(
+        roomsMap: Map<String, String>,
+        passphrase: String,
+        customSalt: ByteArray? = null,
+        customIv: ByteArray? = null
+    ): JSONObject {
+        val salt = customSalt?.copyOf() ?: ByteArray(16).also { secureRandom.nextBytes(it) }
+        val iv = customIv?.copyOf() ?: ByteArray(12).also { secureRandom.nextBytes(it) }
+        val roomsJson = JSONObject()
+        roomsMap.keys.sorted().forEach { k ->
+            val v = roomsMap[k]
+            if (!v.isNullOrBlank()) roomsJson.put(k, v)
+        }
+        val plainJson = JSONObject().apply {
+            put("v", 3)
+            put("rooms", roomsJson)
+        }.toString().toByteArray(Charsets.UTF_8)
+
+        val wrapKey = deriveVaultKeyPbkdf2(passphrase, salt)
+        val cipherBytes = try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(wrapKey, "AES"), GCMParameterSpec(128, iv))
+            cipher.updateAAD(VAULT_AAD_V3.toByteArray(Charsets.UTF_8))
+            cipher.doFinal(plainJson)
+        } finally {
+            wrapKey.fill(0)
+        }
+
+        return JSONObject().apply {
+            put("encrypted_vault", "$VAULT_PREFIX_V3${jvmB64Encode(iv)}:${jvmB64Encode(cipherBytes)}")
+            put("key_salt", jvmB64Encode(salt))
+            put("kdf", "pbkdf2-sha256-600000")
+            put("vault_version", 3)
+            put("room_count", roomsJson.length())
+        }
+    }
+
+    internal fun decryptRoomKeysVaultV3(
+        encryptedVault: String,
+        keySaltB64: String,
+        passphrase: String
+    ): Map<String, String> {
+        val raw = encryptedVault.trim()
+        require(raw.startsWith(VAULT_PREFIX_V3)) {
+            "Định dạng bản sao lưu Cloud Key Vault không được hỗ trợ."
+        }
+        val rest = raw.removePrefix(VAULT_PREFIX_V3)
+        val sep = rest.indexOf(":")
+        require(sep > 0) { "Dữ liệu Cloud Key Vault bị lỗi cấu trúc." }
+
+        val iv = jvmB64Decode(rest.substring(0, sep))
+        val cipherBytes = jvmB64Decode(rest.substring(sep + 1))
+        val salt = jvmB64Decode(keySaltB64)
+        val unwrapKey = deriveVaultKeyPbkdf2(passphrase, salt)
+        val plainText = try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(unwrapKey, "AES"), GCMParameterSpec(128, iv))
+            cipher.updateAAD(VAULT_AAD_V3.toByteArray(Charsets.UTF_8))
+            String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+        } catch (_: AEADBadTagException) {
+            throw IllegalArgumentException("Mã khôi phục HGK1- hoặc mật khẩu không đúng.")
+        } catch (_: GeneralSecurityException) {
+            throw IllegalArgumentException("Mã khôi phục HGK1- hoặc mật khẩu không đúng.")
+        } finally {
+            unwrapKey.fill(0)
+        }
+
+        val root = JSONObject(plainText)
+        val roomsObj = root.optJSONObject("rooms")
+            ?: throw IllegalArgumentException("Nội dung bản sao lưu khóa phòng không hợp lệ.")
+        val result = linkedMapOf<String, String>()
+        val it = roomsObj.keys()
+        while (it.hasNext()) {
+            val key = it.next()
+            val value = roomsObj.optString(key)
+            if (key.isNotBlank() && value.isNotBlank()) {
+                result[key] = value
+            }
+        }
+        return result
+    }
+
+    fun collectAllLocalRoomKeys(context: Context): Map<String, String> {
+        val rooms = linkedMapOf<String, String>()
+        val sp = prefs(context)
+        for ((k, v) in sp.all) {
+            val rawB64 = v as? String ?: continue
+            if (k.startsWith(ROOM_KEY_V2_PREFIX)) {
+                val rest = k.removePrefix(ROOM_KEY_V2_PREFIX)
+                val sep = rest.lastIndexOf(':')
+                if (sep > 0) {
+                    val chatId = rest.substring(0, sep)
+                    val ver = rest.substring(sep + 1).toIntOrNull() ?: 1
+                    rooms["$chatId:v$ver"] = rawB64
+                }
+            } else if (k.startsWith(ROOM_KEY_PREFIX)) {
+                val chatId = k.removePrefix(ROOM_KEY_PREFIX)
+                val tag = "$chatId:v1"
+                if (!rooms.containsKey(tag)) rooms[tag] = rawB64
+            }
+        }
+        for ((memKey, rawBytes) in roomKeyCache) {
+            if (!rooms.containsKey(memKey) && rawBytes.size == 32) {
+                rooms[memKey] = jvmB64Encode(rawBytes)
+            }
+        }
+        return rooms
+    }
+
+    fun buildRoomKeysVaultPayload(
+        context: Context,
+        passphrase: String,
+        existingVault: JSONObject? = null
+    ): JSONObject {
+        val merged = linkedMapOf<String, String>()
+        val prevEnc = existingVault?.optString("encrypted_vault").orEmpty()
+        val prevSalt = existingVault?.optString("key_salt").orEmpty()
+        if (prevEnc.isNotBlank() && prevSalt.isNotBlank()) {
+            runCatching { decryptRoomKeysVaultV3(prevEnc, prevSalt, passphrase) }
+                .getOrNull()
+                ?.let { merged.putAll(it) }
+        }
+        merged.putAll(collectAllLocalRoomKeys(context))
+        return encryptRoomKeysVaultV3(merged, passphrase)
+    }
+
+    fun restoreRoomKeysFromVaultPayload(
+        context: Context,
+        encryptedVault: String,
+        keySaltB64: String,
+        passphrase: String
+    ): Int {
+        val rooms = decryptRoomKeysVaultV3(encryptedVault, keySaltB64, passphrase)
+        val maxVerByChat = mutableMapOf<String, Int>()
+        var restored = 0
+        for ((entryKey, rawB64) in rooms) {
+            val sep = entryKey.lastIndexOf(":v")
+            if (sep <= 0) continue
+            val chatId = entryKey.substring(0, sep)
+            val ver = entryKey.substring(sep + 2).toIntOrNull() ?: continue
+            if (chatId.isBlank() || ver < 1) continue
+            val rawBytes = runCatching { jvmB64Decode(rawB64) }.getOrNull() ?: continue
+            if (rawBytes.size != 32) continue
+            saveRoomKey(context, chatId, rawBytes, ver)
+            val prev = maxVerByChat[chatId] ?: 0
+            if (ver > prev) maxVerByChat[chatId] = ver
+            roomStatusCache[chatId] = "verified"
+            restored += 1
+        }
+        for ((chatId, maxVer) in maxVerByChat) {
+            setCurrentRoomVersion(chatId, maxVer)
+        }
+        val sp = prefs(context)
+        val ed = sp.edit()
+        sp.all.keys.filter { it.startsWith(CHAIN_V3_PREFIX) || it.startsWith(MK_V3_PREFIX) }
+            .forEach { ed.remove(it) }
+        ed.apply()
+        return restored
+    }
+
 }

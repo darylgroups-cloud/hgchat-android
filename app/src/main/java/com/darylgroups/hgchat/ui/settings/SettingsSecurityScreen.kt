@@ -43,6 +43,8 @@ import androidx.fragment.app.FragmentActivity
 import com.darylgroups.hgchat.crypto.HgZeroKnowledgeE2ee
 import com.darylgroups.hgchat.data.api.AccountSecurityBundle
 import com.darylgroups.hgchat.data.api.HgApiClient
+import com.darylgroups.hgchat.data.api.fetchCloudKeyVault
+import com.darylgroups.hgchat.data.api.uploadCloudKeyVault
 import com.darylgroups.hgchat.data.api.*
 import com.darylgroups.hgchat.data.ws.HgRealtimeBus
 import com.darylgroups.hgchat.security.EncryptedTokenStore
@@ -88,6 +90,11 @@ fun SettingsSecurityScreen(
     var totpVerifyInput by remember { mutableStateOf("") }
     var e2eeBackupExists by remember { mutableStateOf<Boolean?>(null) }
     var resyncingE2ee by remember { mutableStateOf(false) }
+    var vaultHasBackup by remember { mutableStateOf(false) }
+    var vaultRoomCount by remember { mutableStateOf(0) }
+    var vaultPassphrase by remember { mutableStateOf("") }
+    var vaultBusy by remember { mutableStateOf(false) }
+    val vaultClipboard = LocalClipboardManager.current
 
     BackHandler(onBack = onBack)
 
@@ -103,6 +110,9 @@ fun SettingsSecurityScreen(
             }
             val keyInfo = apiClient.fetchE2eeKeyBackupInfo()
             e2eeBackupExists = !keyInfo?.optString("public_key").isNullOrBlank()
+            val cloudVault = apiClient.fetchCloudKeyVault()
+            vaultHasBackup = cloudVault != null && !cloudVault.optString("encrypted_vault").isNullOrBlank()
+            vaultRoomCount = cloudVault?.optInt("room_count", 0) ?: 0
             loading = false
         }
     }
@@ -536,6 +546,145 @@ fun SettingsSecurityScreen(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold
                         )
+                    }
+                    HorizontalDivider(color = HgBorderSubtle)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Key, contentDescription = null, tint = HgAccentEmerald, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "Sao lưu & Khôi phục tin cũ (HGK1-)",
+                                color = HgTextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                        Text(
+                            text = if (vaultHasBackup) "Đã sao lưu ($vaultRoomCount phòng)" else "Chưa sao lưu",
+                            color = if (vaultHasBackup) HgAccentEmerald else HgTextMuted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Text(
+                        text = "Mã hóa bộ khóa phòng bằng mã HGK1- (Zero-Knowledge). Đổi máy, đăng xuất hoặc cài lại chỉ cần nhập mã này để đọc ngay tin cũ.",
+                        color = HgTextMuted,
+                        fontSize = 12.sp
+                    )
+                    OutlinedTextField(
+                        value = vaultPassphrase,
+                        onValueChange = { vaultPassphrase = it },
+                        singleLine = true,
+                        label = { Text("Mã HGK1-... hoặc mật khẩu (≥12 ký tự)", fontSize = 12.sp) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { vaultPassphrase = HgZeroKnowledgeE2ee.generateRecoveryKey() },
+                            enabled = !vaultBusy,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Tạo mã HGK1-", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val clean = vaultPassphrase.trim()
+                                if (clean.isNotEmpty()) {
+                                    vaultClipboard.setText(AnnotatedString(clean))
+                                    notice = "Đã sao chép mã khôi phục HGK1-. Hãy cất giữ nơi an toàn!"
+                                }
+                            },
+                            enabled = vaultPassphrase.isNotBlank() && !vaultBusy,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Chép", fontSize = 12.sp)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                val pass = vaultPassphrase.trim()
+                                if (pass.length < 12) {
+                                    notice = "Vui lòng nhập hoặc tạo mã HGK1- dài tối thiểu 12 ký tự."
+                                    return@Button
+                                }
+                                scope.launch {
+                                    vaultBusy = true
+                                    notice = "Đang mã hóa và sao lưu khóa phòng lên Cloud Key Vault..."
+                                    val result = runCatching {
+                                        val existing = apiClient.fetchCloudKeyVault()
+                                        val payload = HgZeroKnowledgeE2ee.buildRoomKeysVaultPayload(context, pass, existing)
+                                        val resp = apiClient.uploadCloudKeyVault(payload)
+                                            ?: error("Máy chủ từ chối lưu Cloud Key Vault.")
+                                        resp.optInt("room_count", payload.optInt("room_count", 0))
+                                    }
+                                    vaultBusy = false
+                                    result.onSuccess { count ->
+                                        vaultHasBackup = true
+                                        vaultRoomCount = count
+                                        notice = "Đã sao lưu an toàn $count khóa phòng lên đám mây! Hãy lưu kỹ mã HGK1-."
+                                    }.onFailure { err ->
+                                        notice = err.message ?: "Không thể sao lưu khóa E2EE."
+                                    }
+                                }
+                            },
+                            enabled = !vaultBusy,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = HgAccentEmerald, contentColor = HgBgDark),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Sao lưu đám mây", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val pass = vaultPassphrase.trim()
+                                if (pass.length < 12) {
+                                    notice = "Vui lòng nhập đúng mã HGK1- đã sao lưu."
+                                    return@OutlinedButton
+                                }
+                                scope.launch {
+                                    vaultBusy = true
+                                    notice = "Đang giải mã Cloud Key Vault và khôi phục lịch sử tin cũ..."
+                                    val result = runCatching {
+                                        val cloud = apiClient.fetchCloudKeyVault()
+                                            ?: error("Tài khoản này chưa có bản sao lưu trên đám mây.")
+                                        val restored = HgZeroKnowledgeE2ee.restoreRoomKeysFromVaultPayload(
+                                            context = context,
+                                            encryptedVault = cloud.optString("encrypted_vault"),
+                                            keySaltB64 = cloud.optString("key_salt"),
+                                            passphrase = pass
+                                        )
+                                        HgRealtimeBus.notifyChatUpdated(HgRealtimeBus.activeChatId)
+                                        restored
+                                    }
+                                    vaultBusy = false
+                                    result.onSuccess { count ->
+                                        notice = "Đã khôi phục thành công $count khóa phòng! Tin cũ sẽ tự giải mã ngay."
+                                    }.onFailure { err ->
+                                        notice = err.message ?: "Không thể khôi phục khóa E2EE."
+                                    }
+                                }
+                            },
+                            enabled = !vaultBusy,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Khôi phục tin cũ", fontSize = 12.sp, maxLines = 1)
+                        }
                     }
                 }
             }
