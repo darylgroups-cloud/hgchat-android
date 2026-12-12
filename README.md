@@ -10,7 +10,7 @@ Native Android client for HG CHAT featuring Jetpack Compose UI (Material 3), Zer
   - **Forward Secrecy Ratchet (`hg_e2ee:v3:`):** Per-sender/device key derivation via `HKDF-SHA256`, per-message key rotation via `HMAC-SHA256`, and atomic state commit after `AES/GCM/NoPadding` decryption.
   - **Argon2id Recovery Backup:** Encrypted private key backup (`HGK1-...`) using Argon2id (64 MiB, 3 iterations, 1 thread).
   - **TOFU Key Pinning:** Per-device public key pinning and 60-digit SHA-256 safety fingerprint compatible with the Web client.
-- **Networking & Realtime (`data/`):** OkHttp REST client (`HgApiClient.kt`) and binary WebSocket (`HgProtoSocket.kt`, `HgRealtimeBus.kt`) communicating with the Cloudflare Rust Worker & Durable Objects.
+- **Networking & Realtime (`data/`):** Modular OkHttp REST client (`HgApiClient.kt`, `HgApiClientE2ee.kt`, `HgApiClientMessaging.kt`, `HgApiClientSocial.kt`) and binary WebSocket (`HgProtoSocket.kt`, `HgRealtimeBus.kt`) communicating with the Cloudflare Rust Worker & Durable Objects.
 - **Security & Vault (`security/`):** Biometric / PIN app lock, TOTP 2FA, root/Magisk detection, screenshot blocking, and SQLCipher local database encryption.
 - **Calls & Push (`call/`, `fcm/`, `bridge/`):** `HgCallForegroundService`, `CallRingActivity` (full-screen lockscreen call UI), `HgFcmService`, `HgCallNotifier`, and `HgWebBridge` (`@JavascriptInterface`).
 
@@ -23,7 +23,7 @@ Native Android client for HG CHAT featuring Jetpack Compose UI (Material 3), Zer
    cp keystore.properties.example keystore.properties
    ```
 3. **Point to your own backend (optional for self-hosting):**
-   Update `BASE_URL` in `app/build.gradle.kts`, the deep-link `android:host` in `app/src/main/AndroidManifest.xml`, and `API_BASE` in `HgSecurityVault.kt` to match your Cloudflare Worker URL.
+   Update `apiHost` in `app/build.gradle.kts` to match your Cloudflare Worker domain — it automatically populates both `BuildConfig.BASE_URL` (used across API clients and `HgSecurityVault.kt`) and `manifestPlaceholders["apiHost"]` for deep links in `AndroidManifest.xml`.
 4. **Verify & Build:**
    ```bash
    ./gradlew compileReleaseKotlin

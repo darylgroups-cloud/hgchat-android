@@ -1,6 +1,16 @@
 # Nhật ký cập nhật HG CHAT (Android APK)
 
 <!-- HGCHAT_AND_CHANGELOG_20261210_START -->
+## [2026-12-12] — Tái cấu trúc mô-đun Android & Gom cấu hình Backend về một mối
+### Tái cấu trúc & Tối ưu (Refactored)
+- **Gom cấu hình backend (`app/build.gradle.kts`, `AndroidManifest.xml`, `HgSecurityVault.kt`):** Khai báo duy nhất `apiHost` trong `app/build.gradle.kts`, tự động đồng bộ vào `BuildConfig.BASE_URL` (dùng chung trong `HgSecurityVault.kt`) và `manifestPlaceholders["apiHost"]` cho deep-link trong `AndroidManifest.xml`.
+- **Tách tầng API (`data/api/`):** Chia `HgApiClient.kt` (1.697 → 463 dòng) thành `HgApiClientE2ee.kt`, `HgApiClientMessaging.kt` và `HgApiClientSocial.kt`.
+- **Tách giao diện phòng chat (`ui/chat/`):** Chia `ChatRoomScreen.kt` (2.952 → 1.804 dòng) sang `ChatMessageBubble.kt` và `ChatRoomSheets.kt`.
+
+### Lịch sử commit gần nhất
+- `a185c4b` (2026-12-12) — Centralize backend API host in Gradle BuildConfig and manifestPlaceholders
+- `e0a7ec2` (2026-12-12) — refactor: modularize ChatRoomScreen and HgApiClient (<2k lines)
+
 ## [2026-12-10] — Chống ghi đè khóa phòng E2EE & Giải mã nguyên tử Ratchet v3
 
 ### Sửa lỗi & Nâng cấp bảo mật (Fixed & Security)
