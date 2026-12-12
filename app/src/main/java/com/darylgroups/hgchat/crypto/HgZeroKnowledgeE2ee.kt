@@ -135,7 +135,7 @@ object HgZeroKnowledgeE2ee {
         return mac.doFinal(data)
     }
 
-    private fun deriveInitialSenderChainKey(
+    internal fun deriveInitialSenderChainKey(
         rawRoomKey: ByteArray,
         chatId: String,
         ver: Int,
@@ -149,7 +149,7 @@ object HgZeroKnowledgeE2ee {
         )
     }
 
-    private fun ratchetStep(chainKey: ByteArray, index: Int): Pair<ByteArray, ByteArray> {
+    internal fun ratchetStep(chainKey: ByteArray, index: Int): Pair<ByteArray, ByteArray> {
         val mkInput = ByteBuffer.allocate(5).put(0x01.toByte()).putInt(index).array()
         val ckInput = ByteBuffer.allocate(5).put(0x02.toByte()).putInt(index).array()
         val messageKey = hmacSha256(chainKey, mkInput)
