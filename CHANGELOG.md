@@ -1,7 +1,22 @@
 # Nhật ký cập nhật HG CHAT (Android APK)
 
 <!-- HGCHAT_AND_CHANGELOG_20261210_START -->
-## [2026-12-12] — Tái cấu trúc mô-đun Android & Gom cấu hình Backend về một mối
+## [2026-12-12 (Đợt 2)] — Cloud Key Vault HGK1-, Tìm kiếm SQLCipher FTS5 & Bộ Test Vector chéo nền tảng
+
+### Tính năng mới (Added)
+- **Cloud Key Vault Zero-Knowledge `HGK1-`** (`HgZeroKnowledgeE2ee.kt`, `HgApiClientE2ee.kt`, `SettingsSecurityScreen.kt`): Mã hóa & gộp toàn bộ khóa phòng theo chuẩn `v3:pbkdf2:` (PBKDF2-HMAC-SHA256 600.000 vòng + AES-GCM-256, AAD `"hg_vault:v3"`), đồng bộ chéo Web ↔ Android qua `/api/e2ee/backup`; thêm UI tạo mã, sao chép, sao lưu và khôi phục tin cũ.
+- **Tìm kiếm tin nhắn cục bộ không dấu trên SQLCipher FTS5** (`HgLocalSearchStore.kt`, `ChatRoomScreen.kt`): Kho chỉ mục mã hóa SQLCipher + FTS5 (passphrase 256-bit lưu `EncryptedSharedPreferences`), nút kính lúp trên phòng chat lọc *Phòng này* / *Tất cả phòng* và cuộn thẳng tới tin nhắn.
+- **Kiểm thử JUnit chéo nền tảng** (`app/src/test/`): `HgZeroKnowledgeE2eeTest.kt` (`e2ee_v3_vectors.json`, `vault_v3_vectors.json`) và `HgLocalSearchStoreTest.kt`.
+
+### Sửa lỗi & Tối ưu (Fixed & Improved)
+- **Mở khóa lịch sử Ratchet v3** (`HgZeroKnowledgeE2ee.kt`): Hỗ trợ `isHistoricalBackfill` (tối đa 10.000 tin, cache 64 khóa gần nhất) không làm lệch `chain_v3` hiện tại.
+
+### Lịch sử commit đợt này
+- `04db52b` (2026-12-12) — feat(search): add SQLCipher FTS5 local message search and ChatRoom search bar
+- `90c1733` (2026-12-12) — feat(e2ee): add HGK1- Cloud Key Vault UI, historical ratchet backfill, and vault test vectors
+- `6f6e141` (2026-12-12) — test(e2ee): add JUnit cross-platform E2EE v3 test vectors
+
+## [2026-12-12 (Đợt 1)] — Tái cấu trúc mô-đun Android & Gom cấu hình Backend về một mối
 ### Tái cấu trúc & Tối ưu (Refactored)
 - **Gom cấu hình backend (`app/build.gradle.kts`, `AndroidManifest.xml`, `HgSecurityVault.kt`):** Khai báo duy nhất `apiHost` trong `app/build.gradle.kts`, tự động đồng bộ vào `BuildConfig.BASE_URL` (dùng chung trong `HgSecurityVault.kt`) và `manifestPlaceholders["apiHost"]` cho deep-link trong `AndroidManifest.xml`.
 - **Tách tầng API (`data/api/`):** Chia `HgApiClient.kt` (1.697 → 463 dòng) thành `HgApiClientE2ee.kt`, `HgApiClientMessaging.kt` và `HgApiClientSocial.kt`.
