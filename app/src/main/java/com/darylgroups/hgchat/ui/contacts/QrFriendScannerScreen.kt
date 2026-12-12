@@ -65,6 +65,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.darylgroups.hgchat.BuildConfig
 import com.darylgroups.hgchat.data.api.HgApiClient
+import com.darylgroups.hgchat.data.api.*
 import com.darylgroups.hgchat.data.model.UserMeProfile
 import com.darylgroups.hgchat.data.model.UserSearchResult
 import com.darylgroups.hgchat.ui.profile.MyQrCodeDialog

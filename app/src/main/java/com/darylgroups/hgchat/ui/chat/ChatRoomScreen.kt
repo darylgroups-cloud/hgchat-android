@@ -93,6 +93,7 @@ import androidx.core.content.ContextCompat
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.darylgroups.hgchat.data.api.HgApiClient
+import com.darylgroups.hgchat.data.api.*
 import com.darylgroups.hgchat.data.crypto.HgCryptoEngine
 import com.darylgroups.hgchat.data.model.ChatMessage
 import com.darylgroups.hgchat.data.model.ChatSummary
@@ -126,7 +127,6 @@ fun ChatRoomScreen(
     var loadingOlder by remember(chat.id) { mutableStateOf(false) }
     var hasMoreHistory by remember(chat.id) { mutableStateOf(true) }
     var currentRetentionDays by remember(chat.id, chat.retentionDays) { mutableIntStateOf(chat.retentionDays) }
-    var updatingRetention by remember(chat.id) { mutableStateOf(false) }
     var e2eeVerified by remember { mutableStateOf(false) }
     var e2eeKeyChanged by remember { mutableStateOf(false) }
     var inputText by remember { mutableStateOf("") }
@@ -1609,86 +1609,43 @@ fun ChatRoomScreen(
     }
 
     if (showAttachMenu) {
-        ModalBottomSheet(
-            onDismissRequest = { showAttachMenu = false },
-            containerColor = HgSurfaceDark
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Đính kèm & Tiện ích", color = HgTextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                FilledTonalButton(
-                    onClick = {
-                        showAttachMenu = false
-                        val hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                        if (hasCam) cameraCaptureLauncher.launch(null)
-                        else cameraPermLauncher.launch(Manifest.permission.CAMERA)
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = HgGoldAccent)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Chụp ảnh trực tiếp từ Camera")
-                }
-                FilledTonalButton(
-                    onClick = {
-                        showAttachMenu = false
-                        mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.Image, contentDescription = null, tint = HgPrimarySky)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Chọn ảnh hoặc video (tối đa 500MB)")
-                }
-                FilledTonalButton(
-                    onClick = {
-                        showAttachMenu = false
-                        filePicker.launch(arrayOf("*/*"))
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.AttachFile, contentDescription = null, tint = HgAccentEmerald)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Gửi tệp tài liệu (PDF, ZIP, Office...)")
-                }
-                FilledTonalButton(
-                    onClick = {
-                        showAttachMenu = false
-                        if (!apiClient.isGpsShareAllowed()) {
-                            statusIsSuccess = false
-                            statusBanner = "Tính năng chia sẻ vị trí GPS đang tắt trong Cài đặt bảo mật"
-                            return@FilledTonalButton
-                        }
-                        val fineOk = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                        val coarseOk = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                        if (fineOk || coarseOk) {
-                            shareCurrentDeviceGps()
-                        } else {
-                            gpsPermLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
+        ChatAttachMenuSheet(
+            onDismiss = { showAttachMenu = false },
+            onPickCamera = {
+                showAttachMenu = false
+                val hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                if (hasCam) cameraCaptureLauncher.launch(null)
+                else cameraPermLauncher.launch(Manifest.permission.CAMERA)
+            },
+            onPickMedia = {
+                showAttachMenu = false
+                mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            },
+            onPickFile = {
+                showAttachMenu = false
+                filePicker.launch(arrayOf("*/*"))
+            },
+            onShareGps = {
+                showAttachMenu = false
+                if (!apiClient.isGpsShareAllowed()) {
+                    statusIsSuccess = false
+                    statusBanner = "Tính năng chia sẻ vị trí GPS đang tắt trong Cài đặt bảo mật"
+                } else {
+                    val fineOk = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                    val coarseOk = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                    if (fineOk || coarseOk) {
+                        shareCurrentDeviceGps()
+                    } else {
+                        gpsPermLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
                             )
-                        }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = Color(0xFFF59E0B))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Chia sẻ tọa độ vị trí GPS hiện tại")
+                        )
+                    }
                 }
-                Spacer(Modifier.height(14.dp))
             }
-        }
+        )
     }
 
     var peerProfile by remember(chat.id) {
@@ -1699,1254 +1656,149 @@ fun ChatRoomScreen(
     }
 
     if (showSecuritySheet) {
-        var safetyCode by remember(chat.id, currentUserId) {
-            mutableStateOf("Đang tính mã xác minh khóa...")
-        }
-        LaunchedEffect(chat.id, currentUserId, showSecuritySheet) {
-            safetyCode = apiClient.fetchChatSafetyFingerprint(chat.id, currentUserId)
-        }
-        val profile = peerProfile
-        val effectiveOnline = profile?.online ?: chat.peerOnline
-        val effectiveAvatar = profile?.avatarUrl.orEmpty()
-        val effectiveUsername = profile?.username.orEmpty()
-        val effectiveBio = profile?.bio.orEmpty()
-        var heroAvatarBmp by remember(effectiveAvatar) { mutableStateOf<Bitmap?>(null) }
-
-        LaunchedEffect(effectiveAvatar) {
-            if (effectiveAvatar.isNotBlank()) {
-                heroAvatarBmp = apiClient.loadMediaBitmap(effectiveAvatar)
-            }
-        }
-
-        ModalBottomSheet(
-            onDismissRequest = { showSecuritySheet = false },
-            containerColor = HgSurfaceDark
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                // NỬA TRÊN: Avatar lớn trên nền mờ (blur) + bấm mở trình xem ảnh toàn màn hình
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(225.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val bgBmp = heroAvatarBmp
-                    if (bgBmp != null) {
-                        Image(
-                            bitmap = bgBmp.asImageBitmap(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .alpha(0.38f)
-                                .graphicsLayer { scaleX = 1.15f; scaleY = 1.15f }
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                androidx.compose.ui.graphics.Brush.verticalGradient(
-                                    listOf(
-                                        avatarColor.copy(alpha = if (bgBmp != null) 0.25f else 0.36f),
-                                        HgSurfaceDark.copy(alpha = 0.72f),
-                                        HgSurfaceDark
-                                    )
-                                )
-                            )
-                    )
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier
-                                .size(116.dp)
-                                .clip(RoundedCornerShape(32.dp))
-                                .background(avatarColor.copy(alpha = 0.25f))
-                                .border(2.5.dp, avatarColor.copy(alpha = 0.65f), RoundedCornerShape(32.dp))
-                                .clickable(enabled = effectiveAvatar.isNotBlank()) {
-                                    showSecuritySheet = false
-                                    previewMediaKey = effectiveAvatar
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (bgBmp != null) {
-                                Image(
-                                    bitmap = bgBmp.asImageBitmap(),
-                                    contentDescription = "Ảnh đại diện ${chat.title}",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Text(initial, color = avatarColor, fontWeight = FontWeight.Bold, fontSize = 42.sp)
-                            }
-                        }
-                        if (effectiveAvatar.isNotBlank()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "Chạm vào ảnh để phóng to",
-                                color = HgTextMuted,
-                                fontSize = 10.sp
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Surface(
-                            shape = CircleShape,
-                            color = if (effectiveOnline) HgAccentEmerald.copy(alpha = 0.18f) else HgSurfaceElevated,
-                            border = BorderStroke(1.dp, if (effectiveOnline) HgAccentEmerald.copy(alpha = 0.45f) else HgBorderSubtle)
-                        ) {
-                            Text(
-                                text = if (effectiveOnline) "● Đang hoạt động" else "Ngoại tuyến",
-                                color = if (effectiveOnline) HgAccentEmerald else HgTextMuted,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
+        ChatSecurityInfoSheet(
+            chat = chat,
+            currentUserId = currentUserId,
+            apiClient = apiClient,
+            avatarColor = avatarColor,
+            initial = initial,
+            peerProfile = peerProfile,
+            currentRetentionDays = currentRetentionDays,
+            e2eeKeyChanged = e2eeKeyChanged,
+            onDismiss = { showSecuritySheet = false },
+            onPreviewAvatar = { avatarKey -> previewMediaKey = avatarKey },
+            onRetentionUpdated = { days -> currentRetentionDays = days },
+            onTrustChangedKeys = {
+                apiClient.trustChangedKeysForChat(chat.id)
+                e2eeKeyChanged = false
+                e2eeVerified = true
+                scope.launch {
+                    apiClient.ensureChatE2eeReady(chat.id, forceResync = true)
                 }
-
-                // NỬA DƯỚI: Tên, @username, Bio, Trạng thái, Tự hủy & Safety Fingerprint X25519
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 22.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(11.dp)
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                        Text(chat.title, color = HgTextPrimary, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                        if (effectiveUsername.isNotBlank()) {
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = if (effectiveUsername.startsWith("@")) effectiveUsername else "@$effectiveUsername",
-                                color = HgPrimarySky,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                        if (effectiveBio.isNotBlank()) {
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = effectiveBio,
-                                color = HgTextMuted,
-                                fontSize = 13.sp,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            color = HgBgDark,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, HgBorderSubtle),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text("Trạng thái", color = HgTextMuted, fontSize = 10.sp)
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = if (effectiveOnline) "Trực tuyến" else "Ngoại tuyến",
-                                    color = if (effectiveOnline) HgAccentEmerald else HgTextPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-                        Surface(
-                            color = HgBgDark,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, HgBorderSubtle),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text("Tự hủy tin nhắn", color = HgTextMuted, fontSize = 10.sp)
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = if (currentRetentionDays == 1) "24 giờ" else "$currentRetentionDays ngày",
-                                    color = HgPrimarySky,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-                    }
-
-                    Surface(
-                        color = HgBgDark,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, HgBorderSubtle),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Đổi thời gian tự hủy phòng này", color = HgTextMuted, fontSize = 11.sp)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                listOf(1 to "24 giờ", 7 to "7 ngày", 29 to "29 ngày").forEach { (days, label) ->
-                                    FilterChip(
-                                        selected = currentRetentionDays == days,
-                                        enabled = !updatingRetention,
-                                        onClick = {
-                                            if (days == currentRetentionDays) return@FilterChip
-                                            updatingRetention = true
-                                            scope.launch {
-                                                val ok = apiClient.updateChatRetention(chat.id, days)
-                                                updatingRetention = false
-                                                if (ok) {
-                                                    currentRetentionDays = days
-                                                    statusIsSuccess = true
-                                                    statusBanner = "Đã đặt tự hủy sau $label"
-                                                } else {
-                                                    statusIsSuccess = false
-                                                    statusBanner = "Không thể cập nhật thời gian tự hủy"
-                                                }
-                                            }
-                                        },
-                                        label = { Text(label, fontSize = 11.5.sp) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = HgPrimaryDeep,
-                                            selectedLabelColor = Color.White
-                                        ),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Surface(
-                        color = HgBgDark,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, HgCardBorderBrush),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = HgAccentEmerald, modifier = Modifier.size(15.dp))
-                                    Text("Mã xác minh E2EE (Safety Number)", color = HgPrimarySky, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                                TextButton(
-                                    onClick = {
-                                        clipboard.setText(AnnotatedString(safetyCode))
-                                        statusIsSuccess = true
-                                        statusBanner = "Đã sao chép mã xác minh phiên"
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(24.dp)
-                                ) {
-                                    Text("Sao chép", color = HgPrimarySky, fontSize = 11.sp)
-                                }
-                            }
-                            Text(
-                                text = safetyCode,
-                                color = HgTextPrimary,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                lineHeight = 20.sp
-                            )
-                            if (e2eeKeyChanged) {
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = "⚠️ Cảnh báo: Khóa công khai của một thiết bị trong phòng vừa thay đổi. Đã chặn gửi khóa mới cho thiết bị đó.",
-                                    color = HgDangerRose,
-                                    fontSize = 11.sp
-                                )
-                                TextButton(
-                                    onClick = {
-                                        apiClient.trustChangedKeysForChat(chat.id)
-                                        e2eeKeyChanged = false
-                                        e2eeVerified = true
-                                        scope.launch {
-                                            apiClient.ensureChatE2eeReady(chat.id, forceResync = true)
-                                            safetyCode = apiClient.fetchChatSafetyFingerprint(chat.id, currentUserId)
-                                        }
-                                        statusIsSuccess = true
-                                        statusBanner = "Đã xác minh và tin cậy khóa thiết bị mới"
-                                    }
-                                ) {
-                                    Text("Xác minh & Tin cậy khóa mới", color = HgAccentEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                }
+                statusIsSuccess = true
+                statusBanner = "Đã xác minh và tin cậy khóa thiết bị mới"
+            },
+            onStatusMessage = { ok, msg ->
+                statusIsSuccess = ok
+                statusBanner = msg
             }
-        }
+        )
     }
 
     previewMediaKey?.let { key ->
-        Dialog(
-            onDismissRequest = { previewMediaKey = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            var fullBmp by remember(key) { mutableStateOf<Bitmap?>(null) }
-            var scale by remember(key) { mutableFloatStateOf(1f) }
-            var offset by remember(key) { mutableStateOf(Offset.Zero) }
-
-            LaunchedEffect(key, previewEncryptedMeta) {
-                fullBmp = apiClient.loadMediaBitmap(key, chat.id, previewEncryptedMeta)
+        ChatImagePreviewDialog(
+            mediaKey = key,
+            chatId = chat.id,
+            encryptedMeta = previewEncryptedMeta,
+            apiClient = apiClient,
+            onDismiss = { previewMediaKey = null },
+            onSaveResult = { ok ->
+                statusIsSuccess = ok
+                statusBanner = if (ok) "Đã lưu ảnh vào thư viện" else "Không thể lưu ảnh"
             }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.96f))
-            ) {
-                val bmp = fullBmp
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = "Xem ảnh",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(Unit) {
-                                detectTransformGestures { _, pan, zoom, _ ->
-                                    val nextScale = (scale * zoom).coerceIn(1f, 4f)
-                                    scale = nextScale
-                                    offset = if (nextScale > 1f) {
-                                        Offset(offset.x + pan.x, offset.y + pan.y)
-                                    } else {
-                                        Offset.Zero
-                                    }
-                                }
-                            }
-                            .pointerInput(Unit) {
-                                detectTapGestures(
-                                    onDoubleTap = {
-                                        if (scale > 1.1f) {
-                                            scale = 1f
-                                            offset = Offset.Zero
-                                        } else {
-                                            scale = 2.4f
-                                        }
-                                    }
-                                )
-                            }
-                            .graphicsLayer(
-                                scaleX = scale,
-                                scaleY = scale,
-                                translationX = offset.x,
-                                translationY = offset.y
-                            )
-                    )
-                } else {
-                    CircularProgressIndicator(
-                        color = HgPrimarySky,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .statusBarsPadding()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (bmp != null) {
-                        IconButton(
-                            onClick = {
-                                val ok = savePreviewBitmapToGallery(context, bmp)
-                                statusIsSuccess = ok
-                                statusBanner = if (ok) "Đã lưu ảnh vào thư viện" else "Không thể lưu ảnh"
-                            },
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(HgSurfaceElevated.copy(alpha = 0.85f))
-                        ) {
-                            Icon(Icons.Rounded.Download, contentDescription = "Lưu ảnh", tint = HgPrimarySky)
-                        }
-                    }
-                    IconButton(
-                        onClick = { previewMediaKey = null },
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(HgSurfaceElevated.copy(alpha = 0.85f))
-                    ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Đóng", tint = Color.White)
-                    }
-                }
-            }
-        }
+        )
     }
 
     actionTargetMsg?.let { target ->
-        ModalBottomSheet(
-            onDismissRequest = { actionTargetMsg = null },
-            containerColor = HgSurfaceDark
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    listOf("👍", "❤️", "😂", "😮", "😢").forEach { emo ->
-                        TextButton(
-                            onClick = {
-                                actionTargetMsg = null
-                                scope.launch {
-                                    val updated = apiClient.reactMessage(target.id, emo)
-                                    if (updated != null) {
-                                        messages = messages.map { if (it.id == target.id) it.copy(reactionsJson = updated) else it }
-                                        socketRef?.sendJson(
-                                            HgCryptoEngine.OP_EPHEMERAL,
-                                            JSONObject().apply {
-                                                put("type", "message_reacted")
-                                                put("msg_id", target.id)
-                                                put("reactions_json", updated)
-                                            }
-                                        )
-                                    }
-                                }
+        ChatMessageActionSheet(
+            target = target,
+            currentUserId = currentUserId,
+            onDismiss = { actionTargetMsg = null },
+            onReact = { emo ->
+                actionTargetMsg = null
+                scope.launch {
+                    val updated = apiClient.reactMessage(target.id, emo)
+                    if (updated != null) {
+                        messages = messages.map { if (it.id == target.id) it.copy(reactionsJson = updated) else it }
+                        socketRef?.sendJson(
+                            HgCryptoEngine.OP_EPHEMERAL,
+                            JSONObject().apply {
+                                put("type", "message_reacted")
+                                put("msg_id", target.id)
+                                put("reactions_json", updated)
                             }
-                        ) {
-                            Text(emo, fontSize = 24.sp)
-                        }
+                        )
                     }
                 }
-
-                HorizontalDivider(color = HgBorderSubtle)
-
-                TextButton(
-                    onClick = {
-                        replyTarget = target
-                        editingTarget = null
-                        actionTargetMsg = null
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.AutoMirrored.Rounded.Reply, contentDescription = null, tint = HgPrimarySky)
-                        Spacer(Modifier.width(12.dp))
-                        Text("Trả lời tin nhắn", color = HgTextPrimary, fontSize = 15.sp)
-                    }
+            },
+            onReply = {
+                replyTarget = target
+                editingTarget = null
+                actionTargetMsg = null
+            },
+            onForward = {
+                forwardTargetMsg = target
+                actionTargetMsg = null
+                scope.launch {
+                    forwardChats = apiClient.fetchChats().filter { it.id != chat.id }
                 }
-
-                if (target.content.isNotBlank()) {
-                    TextButton(
-                        onClick = {
-                            forwardTargetMsg = target
-                            actionTargetMsg = null
-                            scope.launch {
-                                forwardChats = apiClient.fetchChats().filter { it.id != chat.id }
+            },
+            onEdit = {
+                editingTarget = target
+                replyTarget = null
+                inputText = target.content
+                actionTargetMsg = null
+            },
+            onTogglePin = {
+                actionTargetMsg = null
+                scope.launch {
+                    val pinnedState = apiClient.pinMessage(target.id)
+                    if (pinnedState != null) {
+                        messages = messages.map { if (it.id == target.id) it.copy(isPinned = pinnedState) else it }
+                        socketRef?.sendJson(
+                            HgCryptoEngine.OP_EPHEMERAL,
+                            JSONObject().apply {
+                                put("type", "message_pinned")
+                                put("msg_id", target.id)
+                                put("is_pinned", pinnedState)
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.AutoMirrored.Rounded.Forward, contentDescription = null, tint = HgAccentEmerald)
-                            Spacer(Modifier.width(12.dp))
-                            Text("Chuyển tiếp tin nhắn", color = HgTextPrimary, fontSize = 15.sp)
-                        }
+                        )
                     }
                 }
-
-                if (target.senderId == currentUserId && target.msgType == "text") {
-                    TextButton(
-                        onClick = {
-                            editingTarget = target
-                            replyTarget = null
-                            inputText = target.content
-                            actionTargetMsg = null
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Edit, contentDescription = null, tint = HgPrimarySky)
-                            Spacer(Modifier.width(12.dp))
-                            Text("Chỉnh sửa tin nhắn", color = HgTextPrimary, fontSize = 15.sp)
+            },
+            onCopy = {
+                clipboard.setText(AnnotatedString(target.content))
+                actionTargetMsg = null
+                statusIsSuccess = true
+                statusBanner = "Đã sao chép nội dung"
+            },
+            onDelete = {
+                actionTargetMsg = null
+                scope.launch {
+                    if (apiClient.deleteMessage(target.id)) {
+                        messages = messages.map {
+                            if (it.id == target.id) it.copy(msgType = "revoked", content = "Tin nhắn đã được thu hồi", mediaKey = "")
+                            else it
                         }
-                    }
-                }
-
-                TextButton(
-                    onClick = {
-                        actionTargetMsg = null
-                        scope.launch {
-                            val pinnedState = apiClient.pinMessage(target.id)
-                            if (pinnedState != null) {
-                                messages = messages.map { if (it.id == target.id) it.copy(isPinned = pinnedState) else it }
-                                socketRef?.sendJson(
-                                    HgCryptoEngine.OP_EPHEMERAL,
-                                    JSONObject().apply {
-                                        put("type", "message_pinned")
-                                        put("msg_id", target.id)
-                                        put("is_pinned", pinnedState)
-                                    }
-                                )
+                        socketRef?.sendJson(
+                            HgCryptoEngine.OP_EPHEMERAL,
+                            JSONObject().apply {
+                                put("type", "message_deleted")
+                                put("msg_id", target.id)
                             }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.PushPin, contentDescription = null, tint = HgGoldAccent)
-                        Spacer(Modifier.width(12.dp))
-                        Text(if (target.isPinned == 1) "Bỏ ghim tin nhắn" else "Ghim tin nhắn", color = HgTextPrimary, fontSize = 15.sp)
+                        )
                     }
                 }
-
-                TextButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(target.content))
-                        actionTargetMsg = null
-                        statusIsSuccess = true
-                        statusBanner = "Đã sao chép nội dung"
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = HgTextMuted)
-                        Spacer(Modifier.width(12.dp))
-                        Text("Sao chép nội dung", color = HgTextPrimary, fontSize = 15.sp)
-                    }
-                }
-
-                if (target.senderId == currentUserId && target.msgType != "revoked") {
-                    TextButton(
-                        onClick = {
-                            actionTargetMsg = null
-                            scope.launch {
-                                if (apiClient.deleteMessage(target.id)) {
-                                    messages = messages.map {
-                                        if (it.id == target.id) it.copy(msgType = "revoked", content = "Tin nhắn đã được thu hồi", mediaKey = "")
-                                        else it
-                                    }
-                                    socketRef?.sendJson(
-                                        HgCryptoEngine.OP_EPHEMERAL,
-                                        JSONObject().apply {
-                                            put("type", "message_deleted")
-                                            put("msg_id", target.id)
-                                        }
-                                    )
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = HgDangerRose)
-                            Spacer(Modifier.width(12.dp))
-                            Text("Thu hồi tin nhắn", color = HgDangerRose, fontSize = 15.sp)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
             }
-        }
+        )
     }
 
     forwardTargetMsg?.let { fwdMsg ->
-        ModalBottomSheet(
-            onDismissRequest = { forwardTargetMsg = null },
-            containerColor = HgSurfaceDark
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Chuyển tiếp tới...", color = HgTextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                if (forwardChats.isEmpty()) {
-                    Text("Không có cuộc trò chuyện khác để chuyển tiếp", color = HgTextMuted, fontSize = 13.sp)
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.heightIn(max = 280.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(forwardChats, key = { it.id }) { targetChat ->
-                            val cColor = hgAvatarColor(targetChat.title)
-                            val cInit = targetChat.title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "H"
-                            Surface(
-                                onClick = {
-                                    forwardTargetMsg = null
-                                    scope.launch {
-                                        val sent = apiClient.sendTextMessage(
-                                            chatId = targetChat.id,
-                                            content = fwdMsg.content,
-                                            msgType = if (fwdMsg.msgType == "location") "location" else "text"
-                                        )
-                                        statusIsSuccess = sent != null
-                                        statusBanner = if (sent != null) "Đã chuyển tiếp tới ${targetChat.title}" else "Chuyển tiếp thất bại"
-                                    }
-                                },
-                                color = HgBgDark,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(cColor.copy(alpha = 0.24f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(cInit, color = cColor, fontWeight = FontWeight.Bold)
-                                    }
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(targetChat.title, color = HgTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-            }
-        }
-    }
-}
-
-
-
-private fun savePreviewBitmapToGallery(context: Context, bitmap: Bitmap): Boolean {
-    return runCatching {
-        val filename = "HGCHAT_IMG_${System.currentTimeMillis()}.jpg"
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, filename)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/HG CHAT")
-            }
-        }
-        val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-            ?: return false
-        context.contentResolver.openOutputStream(uri)?.use { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
-        } ?: return false
-        true
-    }.getOrDefault(false)
-}
-
-private fun parseCallMessage(raw: String): Triple<String, String, Boolean> {
-    return runCatching {
-        val obj = JSONObject(raw)
-        val isVideo = obj.optBoolean("video", false)
-        val status = obj.optString("status", "ended")
-        val sec = obj.optInt("duration_sec", 0)
-        val title = if (isVideo) "Cuộc gọi video" else "Cuộc gọi thoại"
-        val subtitle = when (status) {
-            "missed" -> "Cuộc gọi nhỡ"
-            "declined" -> "Đã từ chối"
-            "busy" -> "Người nhận đang bận"
-            else -> when {
-                sec >= 60 -> "Thời lượng ${sec / 60}p ${sec % 60}s"
-                sec > 0 -> "Thời lượng ${sec}s"
-                else -> "Đã kết thúc"
-            }
-        }
-        Triple(title, subtitle, isVideo)
-    }.getOrElse {
-        val isVideo = raw.contains("video", ignoreCase = true)
-        Triple(if (isVideo) "Cuộc gọi video" else "Cuộc gọi thoại", "", isVideo)
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun MessageBubbleItem(
-    message: ChatMessage,
-    repliedMessage: ChatMessage?,
-    isMine: Boolean,
-    isSeen: Boolean,
-    showSenderName: Boolean,
-    isAudioPlaying: Boolean,
-    audioProgress: Float,
-    audioElapsedSec: Int,
-    apiClient: HgApiClient,
-    onToggleAudio: () -> Unit,
-    onLongPress: () -> Unit,
-    onOpenMedia: (mediaKey: String, msgType: String) -> Unit,
-    onOpenLocation: (coords: String) -> Unit,
-    onCallbackClick: (video: Boolean) -> Unit
-) {
-    val timeText = remember(message.createdAt) {
-        if (message.createdAt <= 0L) "" else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(message.createdAt))
-    }
-
-    val reactionsList = remember(message.reactionsJson) {
-        runCatching {
-            val obj = JSONObject(message.reactionsJson.ifBlank { "{}" })
-            val out = mutableListOf<Pair<String, Int>>()
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                val v = obj.optInt(k, 0)
-                if (v > 0) out.add(k to v)
-            }
-            out
-        }.getOrDefault(emptyList())
-    }
-
-    val bubbleShape = RoundedCornerShape(
-        topStart = 22.dp,
-        topEnd = 22.dp,
-        bottomStart = if (isMine) 22.dp else 6.dp,
-        bottomEnd = if (isMine) 6.dp else 22.dp
-    )
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
-    ) {
-        if (showSenderName && message.senderName.isNotBlank()) {
-            Text(
-                text = message.senderName,
-                color = HgPrimarySky,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(start = 6.dp, bottom = 3.dp)
-            )
-        }
-
-        val isCallPayload = message.msgType == "call" ||
-            (message.content.trim().startsWith("{") && message.content.contains("duration_sec"))
-
-        if (isCallPayload) {
-            val (callTitle, callSub, isVideoCall) = remember(message.content) { parseCallMessage(message.content) }
-            val metaLine = listOf(callSub, timeText).filter { it.isNotBlank() }.joinToString(" • ")
-            Surface(
-                color = HgSurfaceElevated,
-                shape = RoundedCornerShape(22.dp),
-                border = BorderStroke(1.dp, HgPrimarySky.copy(alpha = 0.22f)),
-                modifier = Modifier
-                    .widthIn(min = 240.dp, max = 312.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .combinedClickable(
-                        onClick = { onCallbackClick(isVideoCall) },
-                        onLongClick = onLongPress
+        ChatForwardMessageSheet(
+            forwardChats = forwardChats,
+            onDismiss = { forwardTargetMsg = null },
+            onSelectChat = { targetChat ->
+                forwardTargetMsg = null
+                scope.launch {
+                    val sent = apiClient.sendTextMessage(
+                        chatId = targetChat.id,
+                        content = fwdMsg.content,
+                        msgType = if (fwdMsg.msgType == "location") "location" else "text"
                     )
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(HgPrimarySky.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (isVideoCall) Icons.Rounded.Videocam else Icons.AutoMirrored.Rounded.PhoneCallback,
-                            contentDescription = null,
-                            tint = HgPrimarySky,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = callTitle,
-                            color = HgTextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            maxLines = 1
-                        )
-                        if (metaLine.isNotEmpty()) {
-                            Text(
-                                text = metaLine,
-                                color = HgTextMuted,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Surface(
-                        onClick = { onCallbackClick(isVideoCall) },
-                        shape = CircleShape,
-                        color = HgPrimarySky.copy(alpha = 0.18f)
-                    ) {
-                        Text(
-                            text = "Gọi lại",
-                            color = HgPrimarySky,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                        )
-                    }
+                    statusIsSuccess = sent != null
+                    statusBanner = if (sent != null) "Đã chuyển tiếp tới ${targetChat.title}" else "Chuyển tiếp thất bại"
                 }
             }
-            return@Column
-        }
-
-        if (message.msgType == "revoked") {
-            Box(
-                modifier = Modifier
-                    .widthIn(max = 280.dp)
-                    .clip(bubbleShape)
-                    .border(1.dp, HgBorderSubtle, bubbleShape)
-                    .background(HgSurfaceDark.copy(alpha = 0.72f))
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-            ) {
-                Text(
-                    text = "Tin nhắn đã được thu hồi",
-                    color = HgTextMuted,
-                    fontSize = 13.5.sp,
-                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
-                )
-            }
-            return@Column
-        }
-
-        val isImagePayload = message.mediaKey.isNotBlank() && (
-            message.msgType.equals("image", ignoreCase = true) ||
-                (message.msgType.equals("file", ignoreCase = true) &&
-                    Regex("\\.(jpg|jpeg|png|webp|gif|bmp|heic)$", RegexOption.IGNORE_CASE)
-                        .containsMatchIn(message.content.trim()))
         )
-
-        if (isImagePayload) {
-            var thumbBmp by remember(message.mediaKey) { mutableStateOf<Bitmap?>(null) }
-            var loadFailed by remember(message.mediaKey) { mutableStateOf(false) }
-            var reloadNonce by remember(message.mediaKey) { mutableIntStateOf(0) }
-
-            LaunchedEffect(message.mediaKey, message.encryptedMeta, reloadNonce) {
-                loadFailed = false
-                var loaded = apiClient.loadMediaBitmap(message.mediaKey, message.chatId, message.encryptedMeta)
-                if (loaded == null) {
-                    delay(600L)
-                    loaded = apiClient.loadMediaBitmap(message.mediaKey, message.chatId, message.encryptedMeta)
-                }
-                if (loaded == null) {
-                    delay(1200L)
-                    loaded = apiClient.loadMediaBitmap(message.mediaKey, message.chatId, message.encryptedMeta)
-                }
-                if (loaded != null) thumbBmp = loaded else loadFailed = true
-            }
-
-            Box(
-                modifier = Modifier
-                    .widthIn(min = 175.dp, max = 265.dp)
-                    .clip(bubbleShape)
-                    .border(1.dp, HgBorderSubtle, bubbleShape)
-                    .background(if (isMine) HgPrimaryDeep.copy(alpha = 0.35f) else HgSurfaceElevated)
-                    .combinedClickable(
-                        onClick = {
-                            if (thumbBmp == null && loadFailed) {
-                                reloadNonce++
-                            } else {
-                                onOpenMedia(message.mediaKey, "image")
-                            }
-                        },
-                        onLongClick = onLongPress
-                    )
-            ) {
-                val bmp = thumbBmp
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = message.content.ifBlank { "Hình ảnh" },
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 140.dp, max = 280.dp)
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(160.dp)
-                            .padding(12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (loadFailed) {
-                            Text(
-                                text = message.content.ifBlank { "Không tải được ảnh" },
-                                color = HgTextMuted,
-                                fontSize = 12.sp
-                            )
-                        } else {
-                            CircularProgressIndicator(color = HgPrimarySky, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                        }
-                    }
-                }
-                if (timeText.isNotEmpty()) {
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.62f),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(7.dp)
-                    ) {
-                        Text(
-                            text = timeText,
-                            color = Color.White,
-                            fontSize = 10.sp,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-            if (isSeen) {
-                Text("Đã xem", color = HgPrimarySky, fontSize = 10.sp, modifier = Modifier.padding(top = 3.dp, end = 4.dp))
-            }
-            return@Column
-        }
-
-        if (message.msgType == "location") {
-            val locInfo = remember(message.content) { parseHgLocationPayload(message.content) }
-            Surface(
-                onClick = { onOpenLocation(message.content) },
-                shape = bubbleShape,
-                color = if (isMine) Color(0xFF0C2744) else HgSurfaceElevated,
-                border = BorderStroke(
-                    1.dp,
-                    if (isMine) HgPrimarySky.copy(alpha = 0.45f) else HgBorderSubtle
-                ),
-                modifier = Modifier.width(268.dp)
-            ) {
-                Column {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(112.dp)
-                            .background(Color(0xFF081224)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
-                            val step = 22.dp.toPx()
-                            val gridColor = Color(0xFF38BDF8).copy(alpha = 0.14f)
-                            var x = step
-                            while (x < size.width) {
-                                drawLine(gridColor, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, size.height), 1f)
-                                x += step
-                            }
-                            var y = step
-                            while (y < size.height) {
-                                drawLine(gridColor, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), 1f)
-                                y += step
-                            }
-                            drawCircle(
-                                color = Color(0xFF38BDF8).copy(alpha = 0.16f),
-                                radius = 34.dp.toPx(),
-                                center = center
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(0xFFE11D48),
-                                border = BorderStroke(2.dp, Color.White),
-                                shadowElevation = 4.dp,
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.LocationOn,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
-                        if (locInfo != null) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(0xCC050B16),
-                                border = BorderStroke(1.dp, HgBorderSubtle),
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(8.dp)
-                            ) {
-                                Text(
-                                    text = locInfo.coordsText,
-                                    color = HgPrimarySky,
-                                    fontSize = 10.sp,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                    }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 13.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = locInfo?.label ?: "Vị trí được chia sẻ",
-                            color = HgTextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Mở bản đồ & Chỉ đường",
-                                color = HgPrimarySky,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            if (timeText.isNotEmpty()) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(timeText, color = HgTextMuted, fontSize = 10.sp)
-                                    if (isMine) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DoneAll,
-                                            contentDescription = null,
-                                            tint = if (isSeen) HgPrimarySky else HgTextMuted,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if (isSeen) {
-                Text("Đã xem", color = HgPrimarySky, fontSize = 10.sp, modifier = Modifier.padding(top = 3.dp, end = 4.dp))
-            }
-            return@Column
-        }
-
-        val displayBody = when (message.msgType) {
-            "video" -> message.content.ifBlank { "Video đính kèm" }
-            "audio" -> if (isAudioPlaying) String.format(Locale.US, "Đang phát • %02d:%02d", audioElapsedSec / 60, audioElapsedSec % 60) else "Tin nhắn thoại"
-            "file" -> message.content.ifBlank { "Tệp đính kèm" }
-            "location" -> "Vị trí GPS: ${message.content}"
-            else -> message.content
-        }
-
-        Box(
-            modifier = Modifier
-                .widthIn(max = 298.dp)
-                .clip(bubbleShape)
-                .border(
-                    width = if (isMine) 0.dp else 1.dp,
-                    color = if (isMine) Color.Transparent else HgBorderSubtle,
-                    shape = bubbleShape
-                )
-                .combinedClickable(
-                    onClick = {
-                        when {
-                            message.msgType == "location" -> onOpenLocation(message.content)
-                            message.msgType == "audio" && message.mediaKey.isNotBlank() -> onToggleAudio()
-                            message.mediaKey.isNotBlank() -> onOpenMedia(message.mediaKey, message.msgType)
-                        }
-                    },
-                    onLongClick = onLongPress
-                )
-                .background(if (isMine) HgOutgoingBubbleBrush else HgIncomingBubbleBrush)
-                .padding(horizontal = 15.dp, vertical = 11.dp)
-        ) {
-            Column {
-                if (repliedMessage != null) {
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.24f),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.padding(bottom = 6.dp)
-                    ) {
-                        Text(
-                            text = repliedMessage.content,
-                            color = Color.White.copy(alpha = 0.88f),
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                if (message.msgType in listOf("video", "file", "audio") && message.mediaKey.isNotBlank()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.18f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = when {
-                                    message.msgType == "audio" && isAudioPlaying -> Icons.Rounded.Pause
-                                    message.msgType == "audio" -> Icons.Rounded.PlayArrow
-                                    message.msgType == "video" -> Icons.Rounded.PlayCircleOutline
-                                    else -> Icons.Rounded.AttachFile
-                                },
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f, fill = false)) {
-                            Text(
-                                text = displayBody,
-                                color = Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (message.msgType == "audio") {
-                                Spacer(Modifier.height(5.dp))
-                                LinearProgressIndicator(
-                                    progress = { if (isAudioPlaying) audioProgress else 0f },
-                                    color = if (isMine) Color.White else HgPrimarySky,
-                                    trackColor = Color.White.copy(alpha = 0.22f),
-                                    modifier = Modifier
-                                        .width(136.dp)
-                                        .height(3.dp)
-                                        .clip(CircleShape)
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Text(
-                        text = displayBody,
-                        color = if (isMine) Color.White else HgTextPrimary,
-                        fontSize = 15.sp,
-                        lineHeight = 21.sp
-                    )
-                }
-
-                if (timeText.isNotEmpty() || isMine) {
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        modifier = Modifier.align(Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        if (timeText.isNotEmpty()) {
-                            Text(
-                                text = timeText,
-                                color = if (isMine) Color.White.copy(alpha = 0.85f) else HgTextMuted,
-                                fontSize = 10.sp
-                            )
-                        }
-                        if (isMine) {
-                            Icon(
-                                imageVector = Icons.Rounded.DoneAll,
-                                contentDescription = null,
-                                tint = if (isSeen) Color(0xFFBAE6FD) else Color.White.copy(alpha = 0.85f),
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (isSeen) {
-            Text(
-                text = "Đã xem",
-                color = HgPrimarySky,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = 3.dp, end = 4.dp)
-            )
-        }
-
-        if (reactionsList.isNotEmpty()) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.padding(top = 4.dp, start = 4.dp, end = 4.dp)
-            ) {
-                reactionsList.forEach { (emo, count) ->
-                    Surface(
-                        color = HgSurfaceDark,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, HgBorderSubtle)
-                    ) {
-                        Text(
-                            text = "$emo $count",
-                            color = HgTextPrimary,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-        }
     }
-}
-
-
-private data class HgParsedLocation(
-    val lat: Double,
-    val lng: Double,
-    val label: String,
-    val coordsText: String
-)
-
-private fun parseHgLocationPayload(raw: String): HgParsedLocation? {
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return null
-    if (trimmed.startsWith("{")) {
-        val parsed = runCatching {
-            val obj = JSONObject(trimmed)
-            val lat = obj.getDouble("lat")
-            val lng = obj.getDouble("lng")
-            val label = obj.optString("label", "").trim().ifEmpty { "Vị trí được chia sẻ" }
-            val coordsText = String.format(Locale.US, "%.5f, %.5f", lat, lng)
-            HgParsedLocation(lat, lng, label, coordsText)
-        }.getOrNull()
-        if (parsed != null) return parsed
-    }
-    val parts = trimmed.split(",").mapNotNull { it.trim().toDoubleOrNull() }
-    if (parts.size >= 2) {
-        val coordsText = String.format(Locale.US, "%.5f, %.5f", parts[0], parts[1])
-        return HgParsedLocation(parts[0], parts[1], "Vị trí được chia sẻ", coordsText)
-    }
-    return null
-}
-
-
-private fun saveDecryptedFileToDownloads(context: android.content.Context, srcFile: File): Boolean {
-    return runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = android.content.ContentValues().apply {
-                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, srcFile.name)
-                put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/HG-CHAT")
-                put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
-            }
-            val resolver = context.contentResolver
-            val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
-            resolver.openOutputStream(uri)?.use { out ->
-                srcFile.inputStream().use { input -> input.copyTo(out) }
-            }
-            values.clear()
-            values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            true
-        } else {
-            @Suppress("DEPRECATION")
-            val dir = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "HG-CHAT")
-            if (!dir.exists()) dir.mkdirs()
-            val dst = File(dir, srcFile.name)
-            srcFile.copyTo(dst, overwrite = true)
-            true
-        }
-    }.getOrDefault(false)
 }
