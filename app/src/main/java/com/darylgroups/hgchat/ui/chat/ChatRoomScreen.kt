@@ -1,5 +1,6 @@
 package com.darylgroups.hgchat.ui.chat
 import com.darylgroups.hgchat.crypto.HgZeroKnowledgeE2ee
+import com.darylgroups.hgchat.data.local.HgLocalSearchStore
 
 import android.Manifest
 import android.content.ContentValues
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -123,6 +125,48 @@ fun ChatRoomScreen(
     onStartCall: (chatId: String, video: Boolean) -> Unit
 ) {
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var showLocalSearch by remember { mutableStateOf(false) }
+    var localSearchQuery by remember { mutableStateOf("") }
+    var searchAllRooms by remember { mutableStateOf(false) }
+    var localSearchHits by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var searchingLocal by remember { mutableStateOf(false) }
+
+    val searchContext = androidx.compose.ui.platform.LocalContext.current
+
+    LaunchedEffect(chat.id, messages) {
+        if (messages.isNotEmpty()) {
+            HgLocalSearchStore.indexMessages(searchContext, messages)
+        }
+    }
+
+    LaunchedEffect(showLocalSearch, localSearchQuery, searchAllRooms, chat.id, messages.size) {
+        if (!showLocalSearch) return@LaunchedEffect
+        val q = localSearchQuery.trim()
+        if (q.isEmpty()) {
+            localSearchHits = emptyList()
+            searchingLocal = false
+            return@LaunchedEffect
+        }
+        searchingLocal = true
+        val merged = LinkedHashMap<String, ChatMessage>()
+        if (!searchAllRooms) {
+            messages.filter {
+                (it.msgType == "text" || it.msgType == "file") &&
+                    HgLocalSearchStore.matchesNormalizedQuery(it.content, q)
+            }.sortedByDescending { it.createdAt }.forEach { merged[it.id] = it }
+        }
+        val dbHits = HgLocalSearchStore.searchMessages(
+            context = searchContext,
+            query = q,
+            chatId = if (searchAllRooms) null else chat.id,
+            limit = 60
+        )
+        for (item in dbHits) {
+            if (!merged.containsKey(item.id)) merged[item.id] = item
+        }
+        localSearchHits = merged.values.sortedByDescending { it.createdAt }
+        searchingLocal = false
+    }
     var loadingHistory by remember { mutableStateOf(true) }
     var loadingOlder by remember(chat.id) { mutableStateOf(false) }
     var hasMoreHistory by remember(chat.id) { mutableStateOf(true) }
@@ -1048,6 +1092,26 @@ fun ChatRoomScreen(
                             Surface(
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    showLocalSearch = !showLocalSearch
+                                    if (!showLocalSearch) localSearchQuery = ""
+                                },
+                                shape = CircleShape,
+                                color = if (showLocalSearch) HgPrimarySky.copy(alpha = 0.24f) else HgSurfaceDark,
+                                border = BorderStroke(1.dp, if (showLocalSearch) HgPrimarySky else HgBorderSubtle),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        if (showLocalSearch) Icons.Rounded.Close else Icons.Rounded.Search,
+                                        contentDescription = "Tìm tin nhắn cục bộ",
+                                        tint = if (showLocalSearch) HgPrimarySky else HgTextPrimary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onStartCall(chat.id, false)
                                 },
                                 shape = CircleShape,
@@ -1078,6 +1142,106 @@ fun ChatRoomScreen(
                 )
 
                 HorizontalDivider(color = HgBorderSubtle, thickness = 0.8.dp)
+
+                if (showLocalSearch) {
+                    Surface(
+                        color = HgSurfaceDark,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = localSearchQuery,
+                                onValueChange = { localSearchQuery = it },
+                                singleLine = true,
+                                placeholder = { Text("Tìm tin nhắn (có dấu hoặc không dấu)...", fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = HgPrimarySky, modifier = Modifier.size(18.dp)) },
+                                trailingIcon = {
+                                    if (localSearchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { localSearchQuery = "" }) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Xóa", modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = !searchAllRooms,
+                                    onClick = { searchAllRooms = false },
+                                    label = { Text("Phòng này", fontSize = 12.sp) }
+                                )
+                                FilterChip(
+                                    selected = searchAllRooms,
+                                    onClick = { searchAllRooms = true },
+                                    label = { Text("Tất cả phòng (SQLCipher)", fontSize = 12.sp) }
+                                )
+                            }
+                            if (localSearchQuery.isNotBlank()) {
+                                if (searchingLocal && localSearchHits.isEmpty()) {
+                                    Text("Đang tìm trong kho tin nhắn cục bộ...", color = HgTextMuted, fontSize = 12.sp)
+                                } else if (localSearchHits.isEmpty()) {
+                                    Text("Không tìm thấy tin nhắn nào khớp từ khóa.", color = HgTextMuted, fontSize = 12.sp)
+                                } else {
+                                    Text(
+                                        "Tìm thấy ${localSearchHits.size} kết quả",
+                                        color = HgAccentEmerald,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    LazyColumn(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 210.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        items(localSearchHits, key = { "srch_${it.id}" }) { hit ->
+                                            Surface(
+                                                onClick = {
+                                                    if (hit.chatId == chat.id) {
+                                                        val idx = messages.indexOfFirst { it.id == hit.id }
+                                                        if (idx >= 0) {
+                                                            scope.launch {
+                                                                runCatching { listState.animateScrollToItem((messages.size - 1 - idx).coerceAtLeast(0)) }
+                                                            }
+                                                            showLocalSearch = false
+                                                        }
+                                                    }
+                                                },
+                                                color = HgBgDark,
+                                                shape = RoundedCornerShape(12.dp),
+                                                border = BorderStroke(1.dp, HgBorderSubtle),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                                    Text(
+                                                        text = if (hit.senderId == currentUserId) "Bạn" else hit.senderName.ifBlank { "Thành viên" },
+                                                        color = HgPrimarySky,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    Text(
+                                                        text = hit.content,
+                                                        color = HgTextPrimary,
+                                                        fontSize = 13.sp,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = HgBorderSubtle, thickness = 0.8.dp)
+                }
 
                 if (pinnedMessage != null) {
                     Surface(
