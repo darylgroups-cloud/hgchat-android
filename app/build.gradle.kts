@@ -24,7 +24,9 @@ android {
         targetSdk = 35
         versionCode = 2
         versionName = "3.7.1"
-        buildConfigField("String", "BASE_URL", "\"https://hgchat.darylgroups.workers.dev\"")
+        val apiHost = "hgchat.darylgroups.workers.dev"
+        buildConfigField("String", "BASE_URL", "\"https://$apiHost\"")
+        manifestPlaceholders["apiHost"] = apiHost
     }
 
     signingConfigs {

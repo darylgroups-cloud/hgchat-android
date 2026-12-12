@@ -1,5 +1,6 @@
 package com.darylgroups.hgchat.security
 
+import com.darylgroups.hgchat.BuildConfig
 import android.app.Activity
 import android.app.NotificationManager
 import android.content.Context
@@ -46,7 +47,6 @@ object HgSecurityVault {
     private const val KEY_STEALTH_MODE = "stealth_mode"
     private const val KEY_NORMAL_PIN_HASH = "normal_pin_hash"
     private const val KEY_DURESS_PIN_HASH = "duress_pin_hash"
-    private const val API_BASE = "https://hgchat.darylgroups.workers.dev"
 
     private val netExecutor = Executors.newSingleThreadExecutor()
 
@@ -278,7 +278,7 @@ object HgSecurityVault {
                 }
                 if (token.isBlank()) return@execute
 
-                val url = URL("$API_BASE/api/calls/ring")
+                val url = URL("${BuildConfig.BASE_URL}/api/calls/ring")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 4500
