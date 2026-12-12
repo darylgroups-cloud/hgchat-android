@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.webkit.JavascriptInterface
 import com.darylgroups.hgchat.BuildConfig
 import com.darylgroups.hgchat.call.HgCallForegroundService
+import com.darylgroups.hgchat.crypto.HgZeroKnowledgeE2ee
 import com.darylgroups.hgchat.fcm.HgCallNotifier
 import com.darylgroups.hgchat.media.MediaUploadWorker
 import com.darylgroups.hgchat.security.EncryptedTokenStore
@@ -141,6 +142,8 @@ class HgWebBridge(
     @JavascriptInterface
     fun onLogout() {
         store.saveAuthToken("")
+        HgZeroKnowledgeE2ee.clearMemoryCache()
+        com.darylgroups.hgchat.data.ws.HgOfflineOutboxStore.clearAll()
         HgCallForegroundService.stop(context)
         HgCallNotifier.markCallAnswered(context, "", "")
     }

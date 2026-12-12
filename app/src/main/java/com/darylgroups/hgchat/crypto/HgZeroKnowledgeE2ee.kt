@@ -248,6 +248,7 @@ object HgZeroKnowledgeE2ee {
         roomKeyCache.keys.filter { it.startsWith("$chatId:") }.forEach { roomKeyCache.remove(it) }
         roomCurrentVersion.remove(chatId)
         roomStatusCache.remove(chatId)
+        changedDevicesCache.remove(chatId)
         val sp = prefs(context)
         val ed = sp.edit().remove("$ROOM_KEY_PREFIX$chatId")
         sp.all.keys.filter {
@@ -258,10 +259,25 @@ object HgZeroKnowledgeE2ee {
         ed.apply()
     }
 
+    @Synchronized
+    fun resetAllRoomRatchetAndKeys(context: Context) {
+        clearMemoryCache()
+        val sp = prefs(context)
+        val ed = sp.edit()
+        sp.all.keys.filter {
+            it.startsWith(ROOM_KEY_PREFIX) ||
+            it.startsWith(ROOM_KEY_V2_PREFIX) ||
+            it.startsWith(CHAIN_V3_PREFIX) ||
+            it.startsWith(MK_V3_PREFIX)
+        }.forEach { ed.remove(it) }
+        ed.apply()
+    }
+
     fun clearMemoryCache() {
         roomKeyCache.clear()
         roomCurrentVersion.clear()
         roomStatusCache.clear()
+        changedDevicesCache.clear()
     }
 
     fun getRoomStatus(chatId: String): String =
@@ -724,16 +740,77 @@ object HgZeroKnowledgeE2ee {
         }
     }
 
+    private data class DecryptAttemptResult(
+        val text: String,
+        val shouldRetryWithResync: Boolean = false,
+        val targetVersion: Int = 1
+    )
+
+    private fun evictFailedVersionState(
+        context: Context,
+        chatId: String,
+        ver: Int,
+        mkStoreKey: String? = null,
+        chainKeyName: String? = null
+    ) {
+        roomKeyCache.remove("$chatId:v$ver")
+        roomCurrentVersion.remove(chatId)
+        val sp = prefs(context)
+        val ed = sp.edit()
+            .remove("$ROOM_KEY_V2_PREFIX$chatId:$ver")
+        if (ver == 1) {
+            ed.remove("$ROOM_KEY_PREFIX$chatId")
+        }
+        if (!mkStoreKey.isNullOrBlank()) ed.remove(mkStoreKey)
+        if (!chainKeyName.isNullOrBlank()) ed.remove(chainKeyName)
+        ed.apply()
+    }
+
+    @JvmOverloads
+    fun decryptText(
+        context: Context,
+        chatId: String,
+        content: String,
+        allowRetry: Boolean = true,
+        onResyncRoomKey: ((chatId: String, version: Int) -> Boolean)? = null
+    ): String {
+        val first = decryptTextInternal(context, chatId, content)
+        if (first.shouldRetryWithResync && allowRetry && onResyncRoomKey != null) {
+            val synced = runCatching { onResyncRoomKey(chatId, first.targetVersion) }.getOrDefault(false)
+            if (synced) {
+                return decryptTextInternal(context, chatId, content).text
+            }
+        }
+        return first.text
+    }
+
+    suspend fun decryptTextAsync(
+        context: Context,
+        chatId: String,
+        content: String,
+        allowRetry: Boolean = true,
+        onResyncRoomKey: (suspend (chatId: String, version: Int) -> Boolean)? = null
+    ): String {
+        val first = decryptTextInternal(context, chatId, content)
+        if (first.shouldRetryWithResync && allowRetry && onResyncRoomKey != null) {
+            val synced = runCatching { onResyncRoomKey(chatId, first.targetVersion) }.getOrDefault(false)
+            if (synced) {
+                return decryptTextInternal(context, chatId, content).text
+            }
+        }
+        return first.text
+    }
+
     @Synchronized
-    fun decryptText(context: Context, chatId: String, content: String): String {
+    private fun decryptTextInternal(context: Context, chatId: String, content: String): DecryptAttemptResult {
         val isV3 = content.startsWith(E2EE_TEXT_PREFIX_V3)
         val isV2 = content.startsWith(E2EE_TEXT_PREFIX_V2)
         val isV1 = content.startsWith(E2EE_TEXT_PREFIX)
-        if (!isV3 && !isV2 && !isV1) return content
+        if (!isV3 && !isV2 && !isV1) return DecryptAttemptResult(content)
 
         if (isV3) {
             val parts = content.removePrefix(E2EE_TEXT_PREFIX_V3).split(":")
-            if (parts.size != 6) return "[Bản mã v3 không hợp lệ]"
+            if (parts.size != 6) return DecryptAttemptResult("[Bản mã v3 không hợp lệ]")
             val ver = maxOf(1, parts[0].toIntOrNull() ?: 1)
             val uidB64u = parts[1]
             val devB64u = parts[2]
@@ -752,7 +829,11 @@ object HgZeroKnowledgeE2ee {
             var pendingEd: SharedPreferences.Editor? = null
             if (mkB64.isNullOrBlank()) {
                 val roomKey = getCachedRoomKey(context, chatId, ver)
-                    ?: return "[Tin nhắn mã hóa E2EE — đang chờ đồng bộ khóa từ thiết bị khác]"
+                    ?: return DecryptAttemptResult(
+                        text = "[Tin nhắn mã hóa E2EE — đang chờ đồng bộ khóa từ thiết bị khác]",
+                        shouldRetryWithResync = true,
+                        targetVersion = ver
+                    )
                 val stored = sp.getString(chainKeyName, null)
                 var curIdx: Int
                 var ckBytes: ByteArray
@@ -764,7 +845,7 @@ object HgZeroKnowledgeE2ee {
                     ckBytes = deriveInitialSenderChainKey(roomKey, chatId, ver, senderUid, senderDev)
                 }
                 if (idx < curIdx || idx - curIdx > 2048) {
-                    return "[Khóa phiên nhắn tin đã xoay (Forward Secrecy)]"
+                    return DecryptAttemptResult("[Khóa phiên nhắn tin đã xoay (Forward Secrecy)]")
                 }
                 val ed = sp.edit()
                 while (curIdx <= idx) {
@@ -781,7 +862,9 @@ object HgZeroKnowledgeE2ee {
                 ckBytes.fill(0)
             }
 
-            if (mkB64.isNullOrBlank()) return "[Không giải mã được tin nhắn v3 trên thiết bị này]"
+            if (mkB64.isNullOrBlank()) {
+                return DecryptAttemptResult("[Không giải mã được tin nhắn v3 trên thiết bị này]")
+            }
             return try {
                 val rawMk = b64Decode(mkB64)
                 val iv = b64Decode(ivB64)
@@ -792,10 +875,14 @@ object HgZeroKnowledgeE2ee {
                 val plain = String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
                 rawMk.fill(0)
                 pendingEd?.apply()
-                plain
+                DecryptAttemptResult(plain)
             } catch (_: Exception) {
-                sp.edit().remove(mkStoreKey).remove(chainKeyName).apply()
-                "[Không giải mã được tin nhắn v3 trên thiết bị này]"
+                evictFailedVersionState(context, chatId, ver, mkStoreKey, chainKeyName)
+                DecryptAttemptResult(
+                    text = "[Không giải mã được tin nhắn v3 trên thiết bị này]",
+                    shouldRetryWithResync = true,
+                    targetVersion = ver
+                )
             }
         }
 
@@ -804,29 +891,38 @@ object HgZeroKnowledgeE2ee {
         val cipherB64: String
         if (isV2) {
             val parts = content.removePrefix(E2EE_TEXT_PREFIX_V2).split(":")
-            if (parts.size != 3) return "[Bản mã v2 không hợp lệ]"
+            if (parts.size != 3) return DecryptAttemptResult("[Bản mã v2 không hợp lệ]")
             ver = maxOf(1, parts[0].toIntOrNull() ?: 1)
             ivB64 = parts[1]
             cipherB64 = parts[2]
         } else {
             val body = content.removePrefix(E2EE_TEXT_PREFIX)
             val sep = body.indexOf(":")
-            if (sep <= 0) return "[Bản mã không hợp lệ]"
+            if (sep <= 0) return DecryptAttemptResult("[Bản mã không hợp lệ]")
             ver = 1
             ivB64 = body.substring(0, sep)
             cipherB64 = body.substring(sep + 1)
         }
 
         val roomKey = getCachedRoomKey(context, chatId, ver)
-            ?: return "[Tin nhắn mã hóa E2EE — đang chờ đồng bộ khóa từ thiết bị khác]"
+            ?: return DecryptAttemptResult(
+                text = "[Tin nhắn mã hóa E2EE — đang chờ đồng bộ khóa từ thiết bị khác]",
+                shouldRetryWithResync = true,
+                targetVersion = ver
+            )
         return try {
             val iv = b64Decode(ivB64)
             val cipherBytes = b64Decode(cipherB64)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(roomKey, "AES"), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+            DecryptAttemptResult(String(cipher.doFinal(cipherBytes), Charsets.UTF_8))
         } catch (_: Exception) {
-            "[Không giải mã được tin nhắn trên thiết bị này]"
+            evictFailedVersionState(context, chatId, ver)
+            DecryptAttemptResult(
+                text = "[Không giải mã được tin nhắn trên thiết bị này]",
+                shouldRetryWithResync = true,
+                targetVersion = ver
+            )
         }
     }
 

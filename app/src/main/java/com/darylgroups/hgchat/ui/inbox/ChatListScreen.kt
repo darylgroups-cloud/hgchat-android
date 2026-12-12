@@ -99,6 +99,7 @@ fun ChatListScreen(
     var wsConnected by remember { mutableStateOf(false) }
     var incomingReqCount by remember { mutableIntStateOf(0) }
     var showCreateGroupSheet by remember { mutableStateOf(false) }
+    var showJoinGroupSheet by remember { mutableStateOf(false) }
     var showSettingsScreen by remember { mutableStateOf(false) }
     var showQuickQrScanner by remember { mutableStateOf(false) }
 
@@ -163,16 +164,25 @@ fun ChatListScreen(
         reloadAll(false)
         val stateJob = launch {
             com.darylgroups.hgchat.data.ws.HgRealtimeBus.inboxWsConnected.collect { connected ->
+                val wasConnected = wsConnected
                 wsConnected = connected
+                if (connected && !wasConnected) {
+                    reloadAll(false)
+                }
             }
         }
         val busJob = launch {
             com.darylgroups.hgchat.data.ws.HgRealtimeBus.inboxPacketsFlow.collect { raw ->
                 val pkt = runCatching { org.json.JSONObject(raw) }.getOrNull() ?: return@collect
                 val ev = pkt.optString("event").ifBlank { pkt.optString("type") }
-                if (ev == "new_message" || ev == "chat_message" || ev == "friend_accepted" || ev == "friend_request" || ev == "call_ended" || ev == "message_edited" || ev == "message_pinned") {
+                if (ev == "new_message" || ev == "chat_message" || ev == "friend_accepted" || ev == "friend_request" || ev == "call_ended" || ev == "message_edited" || ev == "message_pinned" || ev == "e2ee_key_updated") {
                     reloadAll(false)
                 }
+            }
+        }
+        val refreshJob = launch {
+            com.darylgroups.hgchat.data.ws.HgRealtimeBus.chatRefreshFlow.collect {
+                reloadAll(false)
             }
         }
         try {
@@ -180,6 +190,7 @@ fun ChatListScreen(
         } finally {
             stateJob.cancel()
             busJob.cancel()
+            refreshJob.cancel()
         }
     }
 
@@ -667,6 +678,23 @@ fun ChatListScreen(
                                 )
 
                                 Surface(
+                                    onClick = { showJoinGroupSheet = true },
+                                    shape = CircleShape,
+                                    color = HgSurfaceElevated,
+                                    border = BorderStroke(1.dp, HgPrimarySky.copy(alpha = 0.45f)),
+                                    modifier = Modifier.height(40.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 11.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Groups, contentDescription = null, tint = HgPrimarySky, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Mã mời", color = HgPrimarySky, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                }
+
+                                Surface(
                                     onClick = { showCreateGroupSheet = true },
                                     shape = CircleShape,
                                     color = HgPrimaryDeep,
@@ -675,11 +703,11 @@ fun ChatListScreen(
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 13.dp)
+                                        modifier = Modifier.padding(horizontal = 12.dp)
                                     ) {
-                                        Icon(Icons.Rounded.GroupAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
-                                        Spacer(Modifier.width(5.dp))
-                                        Text("Tạo nhóm", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                        Icon(Icons.Rounded.GroupAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Tạo nhóm", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -829,6 +857,23 @@ fun ChatListScreen(
                         onOpenChat(created)
                     }
                 }
+            }
+        )
+    }
+
+    if (showJoinGroupSheet) {
+        JoinGroupByCodeBottomSheet(
+            apiClient = apiClient,
+            onDismiss = { showJoinGroupSheet = false },
+            onJoined = { joined ->
+                showJoinGroupSheet = false
+                chats = (listOf(joined) + chats.filterNot { it.id == joined.id })
+                selectedTab = 1
+                scope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar("Đã tham gia ${joined.title}", duration = SnackbarDuration.Short)
+                }
+                onOpenChat(joined)
             }
         )
     }
@@ -1152,6 +1197,91 @@ private fun CreateGroupBottomSheet(
                     .height(48.dp)
             ) {
                 Text("Tạo nhóm ngay", fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun JoinGroupByCodeBottomSheet(
+    apiClient: HgApiClient,
+    onDismiss: () -> Unit,
+    onJoined: (ChatSummary) -> Unit
+) {
+    var inviteInput by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    ModalBottomSheet(
+        onDismissRequest = { if (!busy) onDismiss() },
+        containerColor = HgSurfaceDark
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Tham gia nhóm bằng mã mời", color = HgTextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(
+                "Nhập mã mời hoặc dán liên kết tham gia nhóm được chia sẻ từ HG CHAT.",
+                color = HgTextMuted,
+                fontSize = 12.5.sp
+            )
+            OutlinedTextField(
+                value = inviteInput,
+                onValueChange = {
+                    inviteInput = it
+                    if (errorMsg.isNotEmpty()) errorMsg = ""
+                },
+                placeholder = { Text("Ví dụ: ABC123 hoặc link mời...", color = HgTextMuted) },
+                singleLine = true,
+                enabled = !busy,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = HgBgDark,
+                    unfocusedContainerColor = HgBgDark,
+                    focusedBorderColor = HgPrimarySky,
+                    unfocusedBorderColor = HgBorderSubtle,
+                    focusedTextColor = HgTextPrimary,
+                    unfocusedTextColor = HgTextPrimary
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (errorMsg.isNotEmpty()) {
+                Text(errorMsg, color = HgDangerRose, fontSize = 12.sp)
+            }
+            Button(
+                onClick = {
+                    if (inviteInput.trim().isEmpty() || busy) return@Button
+                    busy = true
+                    errorMsg = ""
+                    scope.launch {
+                        val res = apiClient.joinGroupByInviteCode(inviteInput)
+                        busy = false
+                        res.onSuccess { joined ->
+                            onJoined(joined)
+                        }.onFailure { err ->
+                            errorMsg = err.message ?: "Mã mời không hợp lệ"
+                        }
+                    }
+                },
+                enabled = inviteInput.trim().isNotEmpty() && !busy,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = HgPrimaryDeep),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                if (busy) {
+                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Text("Tham gia nhóm", fontWeight = FontWeight.Bold)
+                }
             }
             Spacer(Modifier.height(14.dp))
         }

@@ -64,6 +64,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.darylgroups.hgchat.bridge.HgWebBridge
 import com.darylgroups.hgchat.call.CallHangupReceiver
 import com.darylgroups.hgchat.call.HgCallForegroundService
+import com.darylgroups.hgchat.crypto.HgZeroKnowledgeE2ee
 import com.darylgroups.hgchat.data.api.HgApiClient
 import com.darylgroups.hgchat.data.model.ChatSummary
 import com.darylgroups.hgchat.data.ws.HgRealtimeBus
@@ -758,12 +759,20 @@ class MainActivity : AppCompatActivity() {
                                             },
                                             onRequestPermissions = { requestAllNativePermissions() },
                                             onLogout = {
-                                                tokenStore.clearSessionCache()
-                                                bridge.onLogout()
-                                                FirebaseAuth.getInstance().signOut()
-                                                authTokenState = ""
-                                                currentUserIdState = ""
-                                                selectedChat = null
+                                                scope.launch {
+                                                    kotlinx.coroutines.withTimeoutOrNull(2500L) {
+                                                        apiClient.logoutSession()
+                                                    }
+                                                    tokenStore.clearSessionCache()
+                                                    HgZeroKnowledgeE2ee.clearMemoryCache()
+                                                    com.darylgroups.hgchat.data.ws.HgOfflineOutboxStore.clearAll()
+                                                    apiClient.clearE2eeSessionState()
+                                                    bridge.onLogout()
+                                                    FirebaseAuth.getInstance().signOut()
+                                                    authTokenState = ""
+                                                    currentUserIdState = ""
+                                                    selectedChat = null
+                                                }
                                             }
                                         )
                                     }

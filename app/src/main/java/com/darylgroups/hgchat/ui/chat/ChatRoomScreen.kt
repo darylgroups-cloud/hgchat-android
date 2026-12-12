@@ -123,6 +123,10 @@ fun ChatRoomScreen(
 ) {
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
     var loadingHistory by remember { mutableStateOf(true) }
+    var loadingOlder by remember(chat.id) { mutableStateOf(false) }
+    var hasMoreHistory by remember(chat.id) { mutableStateOf(true) }
+    var currentRetentionDays by remember(chat.id, chat.retentionDays) { mutableIntStateOf(chat.retentionDays) }
+    var updatingRetention by remember(chat.id) { mutableStateOf(false) }
     var e2eeVerified by remember { mutableStateOf(false) }
     var e2eeKeyChanged by remember { mutableStateOf(false) }
     var inputText by remember { mutableStateOf("") }
@@ -603,14 +607,64 @@ fun ChatRoomScreen(
         }
     }
 
+    LaunchedEffect(chat.id, listState) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVis = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            Triple(total, lastVis, messages.firstOrNull { !it.id.startsWith("local_") }?.createdAt ?: 0L)
+        }.collect { (total, lastVis, oldestTs) ->
+            if (!loadingHistory && !loadingOlder && hasMoreHistory && total > 0 && oldestTs > 0L && lastVis >= total - 3) {
+                loadingOlder = true
+                val older = apiClient.fetchMessages(chat.id, before = oldestTs.toString())
+                if (older.isEmpty()) {
+                    hasMoreHistory = false
+                } else {
+                    val existingIds = messages.mapTo(HashSet()) { it.id }
+                    val freshOlder = older.filter { it.id !in existingIds }
+                    if (freshOlder.isEmpty()) {
+                        hasMoreHistory = false
+                    } else {
+                        messages = (freshOlder + messages).sortedBy { it.createdAt }
+                    }
+                }
+                loadingOlder = false
+            }
+        }
+    }
+
     LaunchedEffect(chat.id) {
+        com.darylgroups.hgchat.data.ws.HgOfflineOutboxStore.init(context)
         apiClient.getFreshAuthToken(false)
         loadingHistory = true
         val loaded = apiClient.fetchMessages(chat.id)
+        val pendingLocal = com.darylgroups.hgchat.data.ws.HgOfflineOutboxStore.getPendingMessages(chat.id).map { q ->
+            ChatMessage.fromJson(JSONObject().apply {
+                put("id", q.clientMsgId)
+                put("chat_id", q.chatId)
+                put("sender_id", q.senderId.ifBlank { currentUserId })
+                put("content", "⏳ ${q.content}")
+                put("msg_type", q.msgType)
+                put("reply_to_id", q.replyToId)
+                put("created_at", q.createdAt)
+            })
+        }
         e2eeVerified = apiClient.getRoomE2eeStatus(chat.id) == "verified"
         e2eeKeyChanged = apiClient.getRoomE2eeStatus(chat.id) == "key_changed"
-        messages = loaded
+        messages = (loaded + pendingLocal).sortedBy { it.createdAt }
         loadingHistory = false
+        if (pendingLocal.isNotEmpty()) {
+            scope.launch {
+                val flushed = apiClient.flushOfflineOutboxMessages(chat.id)
+                if (flushed.isNotEmpty()) {
+                    val removeIds = flushed.map { it.first }.toSet()
+                    val added = flushed.map { it.second }
+                    messages = (messages.filterNot { it.id in removeIds } + added)
+                        .distinctBy { it.id }
+                        .sortedBy { it.createdAt }
+                }
+            }
+        }
         loaded.lastOrNull()?.let { last ->
                     apiClient.markRead(chat.id, last.id)
                     socketRef?.sendJson(
@@ -814,6 +868,14 @@ fun ChatRoomScreen(
         )
         sock.setOnReconnectedListener {
             scope.launch {
+                val flushed = apiClient.flushOfflineOutboxMessages(chat.id)
+                if (flushed.isNotEmpty()) {
+                    val removeIds = flushed.map { it.first }.toSet()
+                    val added = flushed.map { it.second }
+                    messages = (messages.filterNot { it.id in removeIds } + added)
+                        .distinctBy { it.id }
+                        .sortedBy { it.createdAt }
+                }
                 val synced = apiClient.fetchMessages(chat.id)
                 if (synced.isNotEmpty()) {
                     val existingMap = messages.associateBy { it.id }
@@ -965,7 +1027,7 @@ fun ChatRoomScreen(
                                 val sub = when {
                                     peerTypingName.isNotEmpty() -> "$peerTypingName đang nhập..."
                                     chat.peerOnline -> "Đang hoạt động"
-                                    else -> "Tự hủy ${chat.retentionDays} ngày"
+                                    else -> "Tự hủy ${if (currentRetentionDays == 1) "24 giờ" else "$currentRetentionDays ngày"}"
                                 }
                                 Text(
                                     text = sub,
@@ -1335,9 +1397,32 @@ fun ChatRoomScreen(
                                                     if (messages.none { it.id == sent.id }) {
                                                         messages = messages + sent
                                                     }
+                                                } else if (apiClient.lastE2eeError.isBlank()) {
+                                                    com.darylgroups.hgchat.data.ws.HgOfflineOutboxStore.init(context)
+                                                    val queued = com.darylgroups.hgchat.data.ws.HgOfflineOutboxStore.enqueueMessage(
+                                                        chatId = chat.id,
+                                                        senderId = currentUserId,
+                                                        content = text,
+                                                        msgType = "text",
+                                                        replyToId = repId
+                                                    )
+                                                    val optimistic = ChatMessage.fromJson(JSONObject().apply {
+                                                        put("id", queued.clientMsgId)
+                                                        put("chat_id", chat.id)
+                                                        put("sender_id", currentUserId)
+                                                        put("content", "⏳ $text")
+                                                        put("msg_type", "text")
+                                                        put("reply_to_id", repId)
+                                                        put("created_at", queued.createdAt)
+                                                    })
+                                                    inputText = ""
+                                                    replyTarget = null
+                                                    messages = messages + optimistic
+                                                    statusIsSuccess = true
+                                                    statusBanner = "Mất kết nối — đã lưu vào hàng đợi gửi bù khi có mạng"
                                                 } else {
                                                     statusIsSuccess = false
-                                                    statusBanner = apiClient.lastE2eeError.ifBlank { "Không gửi được tin nhắn — chưa đồng bộ khóa E2EE" }
+                                                    statusBanner = apiClient.lastE2eeError
                                                 }
                                             }
                                             sending = false
@@ -1477,6 +1562,19 @@ fun ChatRoomScreen(
                         }
                     }
 
+                    if (loadingOlder) {
+                        item(key = "loading_older_spinner") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(color = HgPrimarySky, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            }
+                        }
+                    }
+
                     item(key = "e2ee_banner") {
                         Box(
                             modifier = Modifier
@@ -1497,7 +1595,7 @@ fun ChatRoomScreen(
                                 ) {
                                     Icon(Icons.Rounded.Lock, contentDescription = null, tint = HgAccentEmerald, modifier = Modifier.size(13.dp))
                                     Text(
-                                        text = "Mã hóa đầu cuối E2EE • Tự hủy sau ${chat.retentionDays} ngày",
+                                        text = "Mã hóa đầu cuối E2EE • Tự hủy sau ${if (currentRetentionDays == 1) "24 giờ" else "$currentRetentionDays ngày"}",
                                         color = HgTextMuted,
                                         fontSize = 11.sp
                                     )
@@ -1764,11 +1862,55 @@ fun ChatRoomScreen(
                                 Text("Tự hủy tin nhắn", color = HgTextMuted, fontSize = 10.sp)
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = "${chat.retentionDays} ngày",
+                                    text = if (currentRetentionDays == 1) "24 giờ" else "$currentRetentionDays ngày",
                                     color = HgPrimarySky,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 12.sp
                                 )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = HgBgDark,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, HgBorderSubtle),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Đổi thời gian tự hủy phòng này", color = HgTextMuted, fontSize = 11.sp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(1 to "24 giờ", 7 to "7 ngày", 29 to "29 ngày").forEach { (days, label) ->
+                                    FilterChip(
+                                        selected = currentRetentionDays == days,
+                                        enabled = !updatingRetention,
+                                        onClick = {
+                                            if (days == currentRetentionDays) return@FilterChip
+                                            updatingRetention = true
+                                            scope.launch {
+                                                val ok = apiClient.updateChatRetention(chat.id, days)
+                                                updatingRetention = false
+                                                if (ok) {
+                                                    currentRetentionDays = days
+                                                    statusIsSuccess = true
+                                                    statusBanner = "Đã đặt tự hủy sau $label"
+                                                } else {
+                                                    statusIsSuccess = false
+                                                    statusBanner = "Không thể cập nhật thời gian tự hủy"
+                                                }
+                                            }
+                                        },
+                                        label = { Text(label, fontSize = 11.5.sp) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = HgPrimaryDeep,
+                                            selectedLabelColor = Color.White
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
                     }

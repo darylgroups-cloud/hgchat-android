@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -39,8 +40,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import com.darylgroups.hgchat.crypto.HgZeroKnowledgeE2ee
 import com.darylgroups.hgchat.data.api.AccountSecurityBundle
 import com.darylgroups.hgchat.data.api.HgApiClient
+import com.darylgroups.hgchat.data.ws.HgRealtimeBus
 import com.darylgroups.hgchat.security.EncryptedTokenStore
 import com.darylgroups.hgchat.ui.theme.*
 import kotlinx.coroutines.delay
@@ -83,6 +86,7 @@ fun SettingsSecurityScreen(
     var totpSecret by remember { mutableStateOf("") }
     var totpVerifyInput by remember { mutableStateOf("") }
     var e2eeBackupExists by remember { mutableStateOf<Boolean?>(null) }
+    var resyncingE2ee by remember { mutableStateOf(false) }
 
     BackHandler(onBack = onBack)
 
@@ -473,6 +477,64 @@ fun SettingsSecurityScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                    }
+                    Text(
+                        text = "Gặp lỗi giải mã tin nhắn? Làm mới cache khóa phiên:",
+                        color = HgTextMuted,
+                        fontSize = 12.sp
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            if (resyncingE2ee) return@OutlinedButton
+                            scope.launch {
+                                resyncingE2ee = true
+                                notice = "Đang xóa cache khóa phiên & đồng bộ lại E2EE..."
+                                val syncedOk = runCatching {
+                                    HgZeroKnowledgeE2ee.resetAllRoomRatchetAndKeys(context)
+                                    apiClient.ensureIdentityPublicKeySynced(context, force = true)
+                                    val keyInfo = apiClient.fetchE2eeKeyBackupInfo()
+                                    val hasServerPub = !keyInfo?.optString("public_key").isNullOrBlank()
+                                    e2eeBackupExists = hasServerPub
+                                    HgRealtimeBus.notifyChatUpdated(HgRealtimeBus.activeChatId)
+                                    hasServerPub
+                                }.getOrDefault(false)
+                                resyncingE2ee = false
+                                notice = if (syncedOk) {
+                                    "Đã đồng bộ lại khóa E2EE! Các phòng chat sẽ tự giải mã lại."
+                                } else {
+                                    "Đã xóa cache khóa phiên cục bộ. Khóa định danh sẽ tự đồng bộ khi có kết nối mạng."
+                                }
+                            }
+                        },
+                        enabled = !resyncingE2ee,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, HgAccentEmerald.copy(alpha = 0.35f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = HgAccentEmerald.copy(alpha = 0.10f),
+                            contentColor = HgAccentEmerald
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (resyncingE2ee) {
+                            CircularProgressIndicator(
+                                color = HgAccentEmerald,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                tint = HgAccentEmerald,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (resyncingE2ee) "Đang đồng bộ lại khóa E2EE..." else "Đồng bộ lại khóa E2EE",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
