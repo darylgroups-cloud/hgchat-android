@@ -14,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Fingerprint
@@ -46,6 +47,7 @@ import com.darylgroups.hgchat.data.api.HgApiClient
 import com.darylgroups.hgchat.data.api.fetchCloudKeyVault
 import com.darylgroups.hgchat.data.api.uploadCloudKeyVault
 import com.darylgroups.hgchat.data.api.*
+import com.darylgroups.hgchat.data.model.BlockedUserItem
 import com.darylgroups.hgchat.data.ws.HgRealtimeBus
 import com.darylgroups.hgchat.security.EncryptedTokenStore
 import com.darylgroups.hgchat.ui.theme.*
@@ -88,6 +90,14 @@ fun SettingsSecurityScreen(
 
     var totpSecret by remember { mutableStateOf("") }
     var totpVerifyInput by remember { mutableStateOf("") }
+    var showDisable2fa by remember { mutableStateOf(false) }
+    var disable2faInput by remember { mutableStateOf("") }
+    var twoFaBusy by remember { mutableStateOf(false) }
+    var revokingKey by remember { mutableStateOf<String?>(null) }
+    var pendingRevokeTarget by remember { mutableStateOf<Pair<String?, String>?>(null) }
+    var blockedUsers by remember { mutableStateOf<List<BlockedUserItem>>(emptyList()) }
+    var loadingBlocks by remember { mutableStateOf(false) }
+    var unblockingUserId by remember { mutableStateOf<String?>(null) }
     var e2eeBackupExists by remember { mutableStateOf<Boolean?>(null) }
     var resyncingE2ee by remember { mutableStateOf(false) }
     var vaultHasBackup by remember { mutableStateOf(false) }
@@ -113,6 +123,9 @@ fun SettingsSecurityScreen(
             val cloudVault = apiClient.fetchCloudKeyVault()
             vaultHasBackup = cloudVault != null && !cloudVault.optString("encrypted_vault").isNullOrBlank()
             vaultRoomCount = cloudVault?.optInt("room_count", 0) ?: 0
+            loadingBlocks = true
+            blockedUsers = apiClient.fetchBlockedUsers()
+            loadingBlocks = false
             loading = false
         }
     }
@@ -349,20 +362,89 @@ fun SettingsSecurityScreen(
                         fontSize = 12.sp
                     )
                     if (totpSecret.isBlank()) {
-                        FilledTonalButton(
-                            onClick = {
-                                scope.launch {
-                                    apiClient.setup2FA().onSuccess { secret ->
-                                        totpSecret = secret
-                                    }.onFailure { err ->
-                                        notice = err.message ?: "Lỗi khởi tạo 2FA"
-                                    }
-                                }
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(if (bundle?.twoFaEnabled == true) "Tạo lại khóa bí mật 2FA" else "Kích hoạt bảo mật 2FA")
+                            FilledTonalButton(
+                                onClick = {
+                                    scope.launch {
+                                        twoFaBusy = true
+                                        apiClient.setup2FA().onSuccess { secret ->
+                                            showDisable2fa = false
+                                            disable2faInput = ""
+                                            totpSecret = secret
+                                        }.onFailure { err ->
+                                            notice = err.message ?: "Lỗi khởi tạo 2FA"
+                                        }
+                                        twoFaBusy = false
+                                    }
+                                },
+                                enabled = !twoFaBusy,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    if (bundle?.twoFaEnabled == true) "Tạo lại khóa 2FA" else "Kích hoạt bảo mật 2FA",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (bundle?.twoFaEnabled == true) {
+                                OutlinedButton(
+                                    onClick = {
+                                        showDisable2fa = !showDisable2fa
+                                        disable2faInput = ""
+                                    },
+                                    enabled = !twoFaBusy,
+                                    border = BorderStroke(1.dp, HgDangerRose.copy(alpha = 0.45f)),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text(if (showDisable2fa) "Hủy" else "Tắt 2FA", color = HgDangerRose, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                        if (showDisable2fa && bundle?.twoFaEnabled == true) {
+                            Text(
+                                text = "Nhập mã OTP 6 số hiện tại từ Google Authenticator / Authy để tắt 2FA:",
+                                color = HgTextMuted,
+                                fontSize = 12.sp
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = disable2faInput,
+                                    onValueChange = { disable2faInput = it.filter { c -> c.isDigit() }.take(6) },
+                                    placeholder = { Text("Mã 6 số") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            twoFaBusy = true
+                                            apiClient.disable2FA(disable2faInput).onSuccess {
+                                                showDisable2fa = false
+                                                disable2faInput = ""
+                                                notice = "Đã tắt bảo mật 2 lớp (2FA)"
+                                                reloadBundle()
+                                            }.onFailure { err ->
+                                                notice = err.message ?: "Không thể tắt 2FA"
+                                            }
+                                            twoFaBusy = false
+                                        }
+                                    },
+                                    enabled = !twoFaBusy && disable2faInput.length == 6,
+                                    colors = ButtonDefaults.buttonColors(containerColor = HgDangerRose),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text(if (twoFaBusy) "Đang tắt..." else "Xác nhận tắt")
+                                }
+                            }
                         }
                     } else {
                         Surface(
@@ -375,7 +457,7 @@ fun SettingsSecurityScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(totpSecret, color = HgPrimarySky, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text(totpSecret, color = HgPrimarySky, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
                                 IconButton(onClick = {
                                     clipboard.setText(AnnotatedString(totpSecret))
                                     notice = "Đã sao chép khóa 2FA"
@@ -384,7 +466,10 @@ fun SettingsSecurityScreen(
                                 }
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             OutlinedTextField(
                                 value = totpVerifyInput,
                                 onValueChange = { totpVerifyInput = it.filter { c -> c.isDigit() }.take(6) },
@@ -397,6 +482,7 @@ fun SettingsSecurityScreen(
                             Button(
                                 onClick = {
                                     scope.launch {
+                                        twoFaBusy = true
                                         apiClient.verify2FA(totpVerifyInput).onSuccess {
                                             totpSecret = ""
                                             totpVerifyInput = ""
@@ -405,12 +491,22 @@ fun SettingsSecurityScreen(
                                         }.onFailure { err ->
                                             notice = err.message ?: "Mã xác thực không đúng"
                                         }
+                                        twoFaBusy = false
                                     }
                                 },
-                                enabled = totpVerifyInput.length == 6,
+                                enabled = !twoFaBusy && totpVerifyInput.length == 6,
                                 shape = RoundedCornerShape(14.dp)
                             ) {
                                 Text("Xác nhận")
+                            }
+                            TextButton(
+                                onClick = {
+                                    totpSecret = ""
+                                    totpVerifyInput = ""
+                                },
+                                enabled = !twoFaBusy
+                            ) {
+                                Text("Hủy", color = HgTextMuted, fontSize = 12.sp)
                             }
                         }
                     }
@@ -847,15 +943,15 @@ fun SettingsSecurityScreen(
                             Text("Thiết bị đang đăng nhập", color = HgTextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         }
                         if ((bundle?.devices?.count { !it.isCurrent } ?: 0) > 0) {
-                            TextButton(onClick = {
-                                scope.launch {
-                                    if (apiClient.revokeDeviceSession(allOthers = true)) {
-                                        notice = "Đã đăng xuất tất cả thiết bị khác"
-                                        reloadBundle()
-                                    }
-                                }
-                            }) {
-                                Text("Đăng xuất thiết bị khác", color = HgDangerRose, fontSize = 12.sp)
+                            TextButton(
+                                enabled = revokingKey == null,
+                                onClick = { pendingRevokeTarget = Pair(null, "tất cả các thiết bị khác") }
+                            ) {
+                                Text(
+                                    if (revokingKey == "__all__") "Đang thu hồi..." else "Đăng xuất thiết bị khác",
+                                    color = HgDangerRose,
+                                    fontSize = 12.sp
+                                )
                             }
                         }
                     }
@@ -917,17 +1013,122 @@ fun SettingsSecurityScreen(
                                             }
                                         }
                                         if (!dev.isCurrent) {
-                                            TextButton(onClick = {
-                                                scope.launch {
-                                                    if (apiClient.revokeDeviceSession(deviceId = dev.deviceId)) {
-                                                        notice = "Đã thu hồi phiên thiết bị"
-                                                        reloadBundle()
-                                                    }
-                                                }
-                                            }) {
-                                                Text("Thu hồi", color = HgDangerRose, fontSize = 12.sp)
+                                            TextButton(
+                                                enabled = revokingKey == null,
+                                                onClick = { pendingRevokeTarget = Pair(dev.deviceId, dev.deviceName) }
+                                            ) {
+                                                Text(
+                                                    if (revokingKey == dev.deviceId || revokingKey == "__all__") "Đang..." else "Thu hồi",
+                                                    color = HgDangerRose,
+                                                    fontSize = 12.sp
+                                                )
                                             }
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                color = HgSurfaceDark,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, HgCardBorderBrush),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(HgDangerRose.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Block, contentDescription = null, tint = HgDangerRose, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text("Người dùng đã chặn (${blockedUsers.size})", color = HgTextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        }
+                        TextButton(
+                            enabled = !loadingBlocks,
+                            onClick = {
+                                scope.launch {
+                                    loadingBlocks = true
+                                    blockedUsers = apiClient.fetchBlockedUsers()
+                                    loadingBlocks = false
+                                }
+                            }
+                        ) {
+                            Text(if (loadingBlocks) "Đang tải..." else "Làm mới", color = HgPrimarySky, fontSize = 12.sp)
+                        }
+                    }
+
+                    if (loadingBlocks && blockedUsers.isEmpty()) {
+                        CircularProgressIndicator(color = HgPrimarySky, modifier = Modifier.size(20.dp))
+                    } else if (blockedUsers.isEmpty()) {
+                        Text(
+                            text = "Bạn chưa chặn người dùng nào.",
+                            color = HgTextMuted,
+                            fontSize = 12.sp
+                        )
+                    } else {
+                        blockedUsers.forEach { b ->
+                            Surface(
+                                color = HgBgDark,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = b.displayName.ifBlank { "Người dùng" },
+                                            color = HgTextPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val timeStr = if (b.createdAt > 0L) {
+                                            SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(b.createdAt))
+                                        } else ""
+                                        val sub = listOf(b.username.ifBlank { b.userId }, timeStr).filter { it.isNotBlank() }.joinToString(" • ")
+                                        Text(sub, color = HgTextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    TextButton(
+                                        enabled = unblockingUserId == null,
+                                        onClick = {
+                                            scope.launch {
+                                                unblockingUserId = b.userId
+                                                apiClient.unblockUser(b.userId).onSuccess {
+                                                    blockedUsers = blockedUsers.filterNot { it.userId == b.userId }
+                                                    notice = "Đã bỏ chặn ${b.displayName.ifBlank { b.username }}"
+                                                }.onFailure { err ->
+                                                    notice = err.message ?: "Không thể bỏ chặn người dùng này"
+                                                }
+                                                unblockingUserId = null
+                                            }
+                                        }
+                                    ) {
+                                        Text(
+                                            if (unblockingUserId == b.userId) "Đang..." else "Bỏ chặn",
+                                            color = HgAccentEmerald,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
                                     }
                                 }
                             }
@@ -951,6 +1152,56 @@ fun SettingsSecurityScreen(
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    pendingRevokeTarget?.let { (targetDevId, targetLabel) ->
+        AlertDialog(
+            onDismissRequest = { if (revokingKey == null) pendingRevokeTarget = null },
+            containerColor = HgSurfaceDark,
+            title = { Text("Thu hồi phiên thiết bị?", color = HgTextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = if (targetDevId == null) {
+                        "Đăng xuất ngay toàn bộ các thiết bị khác khỏi tài khoản của bạn?"
+                    } else {
+                        "Thu hồi phiên của \"$targetLabel\"? Thiết bị đó sẽ bị đăng xuất ngay lập tức."
+                    },
+                    color = HgTextMuted,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = revokingKey == null,
+                    onClick = {
+                        pendingRevokeTarget = null
+                        scope.launch {
+                            val key = targetDevId ?: "__all__"
+                            revokingKey = key
+                            val ok = if (targetDevId == null) {
+                                apiClient.revokeDeviceSession(allOthers = true)
+                            } else {
+                                apiClient.revokeDeviceSession(deviceId = targetDevId)
+                            }
+                            revokingKey = null
+                            if (ok) {
+                                notice = if (targetDevId == null) "Đã đăng xuất tất cả thiết bị khác" else "Đã thu hồi phiên thiết bị"
+                                reloadBundle()
+                            } else {
+                                notice = "Không thể thu hồi phiên thiết bị, vui lòng thử lại"
+                            }
+                        }
+                    }
+                ) {
+                    Text("Thu hồi", color = HgDangerRose, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRevokeTarget = null }) {
+                    Text("Hủy", color = HgTextPrimary)
+                }
+            }
+        )
     }
 
     if (showLogoutConfirm) {

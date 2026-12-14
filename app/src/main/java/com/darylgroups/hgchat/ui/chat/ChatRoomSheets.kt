@@ -47,6 +47,7 @@ import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
@@ -194,6 +195,9 @@ internal fun ChatSecurityInfoSheet(
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     var updatingRetention by remember(chat.id) { mutableStateOf(false) }
+    var showBlockConfirm by remember(chat.id) { mutableStateOf(false) }
+    var blockingPeer by remember(chat.id) { mutableStateOf(false) }
+    val targetPeerId = (peerProfile?.userId?.ifBlank { chat.peerId } ?: chat.peerId).trim()
     var safetyCode by remember(chat.id, currentUserId) {
         mutableStateOf("Đang tính mã xác minh khóa...")
     }
@@ -461,9 +465,68 @@ internal fun ChatSecurityInfoSheet(
                         }
                     }
                 }
+                if (!chat.isGroup && targetPeerId.isNotEmpty() && targetPeerId != currentUserId) {
+                    OutlinedButton(
+                        onClick = { showBlockConfirm = true },
+                        enabled = !blockingPeer,
+                        border = BorderStroke(1.dp, HgDangerRose.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Block, contentDescription = null, tint = HgDangerRose, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (blockingPeer) "Đang chặn người dùng..." else "Chặn người dùng này",
+                            color = HgDangerRose,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
                 Spacer(Modifier.height(14.dp))
             }
         }
+    }
+
+    if (showBlockConfirm && !chat.isGroup && targetPeerId.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { if (!blockingPeer) showBlockConfirm = false },
+            containerColor = HgSurfaceDark,
+            title = { Text("Chặn ${chat.title}?", color = HgTextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "Hai bên sẽ không thể nhắn tin hoặc gọi nhau cho đến khi bạn bỏ chặn trong Cài đặt → Bảo mật.",
+                    color = HgTextMuted,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !blockingPeer,
+                    onClick = {
+                        blockingPeer = true
+                        scope.launch {
+                            val res = apiClient.blockUser(targetPeerId)
+                            blockingPeer = false
+                            showBlockConfirm = false
+                            res.onSuccess {
+                                onStatusMessage(true, "Đã chặn ${chat.title} (có thể bỏ chặn trong Cài đặt)")
+                                onDismiss()
+                            }.onFailure { err ->
+                                onStatusMessage(false, err.message ?: "Không thể chặn người dùng này")
+                            }
+                        }
+                    }
+                ) {
+                    Text("Chặn", color = HgDangerRose, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBlockConfirm = false }) {
+                    Text("Hủy", color = HgTextPrimary)
+                }
+            }
+        )
     }
 }
 

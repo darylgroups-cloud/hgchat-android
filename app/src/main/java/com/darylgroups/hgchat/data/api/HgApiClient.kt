@@ -200,23 +200,12 @@ class HgApiClient(internal val store: EncryptedTokenStore) {
             val response = chain.proceed(reqBuilder.build())
             if (response.code == 401 && FirebaseAuth.getInstance().currentUser != null) {
                 val errBody = runCatching { response.peekBody(512).string() }.getOrDefault("")
+                if (errBody.contains("SESSION_KICKED")) {
+                    com.darylgroups.hgchat.data.ws.HgRealtimeBus.emitSessionKicked()
+                    return@addInterceptor response
+                }
                 response.close()
                 val renewed = resolveTokenBlocking(true)
-                if (errBody.contains("SESSION_KICKED") && !chain.request().url.encodedPath.endsWith("/api/session/claim")) {
-                    val claimBody = JSONObject().apply {
-                        put("device_id", deviceId)
-                        put("device_name", deviceName)
-                    }.toString().toRequestBody(jsonMedia)
-                    val claimReq = Request.Builder()
-                        .url("${BuildConfig.BASE_URL}/api/session/claim")
-                        .header("Accept", "application/json")
-                        .header("X-Device-Id", deviceId)
-                        .header("X-Device-Name", deviceName)
-                        .apply { if (renewed.isNotEmpty()) header("Authorization", "Bearer $renewed") }
-                        .post(claimBody)
-                        .build()
-                    runCatching { chain.proceed(claimReq).close() }
-                }
                 val retryBuilder = chain.request().newBuilder()
                     .header("Accept", "application/json")
                     .header("X-Device-Id", deviceId)
@@ -224,7 +213,14 @@ class HgApiClient(internal val store: EncryptedTokenStore) {
                 if (renewed.isNotEmpty()) {
                     retryBuilder.header("Authorization", "Bearer $renewed")
                 }
-                return@addInterceptor chain.proceed(retryBuilder.build())
+                val retried = chain.proceed(retryBuilder.build())
+                if (retried.code == 401) {
+                    val retryErr = runCatching { retried.peekBody(512).string() }.getOrDefault("")
+                    if (retryErr.contains("SESSION_KICKED")) {
+                        com.darylgroups.hgchat.data.ws.HgRealtimeBus.emitSessionKicked()
+                    }
+                }
+                return@addInterceptor retried
             }
             response
         }

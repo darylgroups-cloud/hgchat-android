@@ -351,6 +351,11 @@ class HgProtoSocket(
                 authed = false
                 _isConnected.value = false
                 onStateChange(false)
+                if (code == 4001 && reason.contains("session_kicked", ignoreCase = true)) {
+                    closedByUser = true
+                    HgRealtimeBus.emitSessionKicked()
+                    return
+                }
                 scheduleReconnect()
             }
 

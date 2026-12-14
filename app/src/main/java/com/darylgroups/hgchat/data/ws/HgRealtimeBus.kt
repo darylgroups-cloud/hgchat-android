@@ -19,6 +19,9 @@ object HgRealtimeBus {
     private val _inboxPacketsFlow = MutableSharedFlow<String>(extraBufferCapacity = 64)
     val inboxPacketsFlow = _inboxPacketsFlow.asSharedFlow()
 
+    private val _sessionKickedFlow = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val sessionKickedFlow = _sessionKickedFlow.asSharedFlow()
+
     fun setInboxConnected(connected: Boolean) {
         _inboxWsConnected.value = connected
     }
@@ -31,5 +34,9 @@ object HgRealtimeBus {
 
     fun emitInboxPacket(pkt: JSONObject) {
         _inboxPacketsFlow.tryEmit(pkt.toString())
+    }
+
+    fun emitSessionKicked(reason: String = "Phiên trên thiết bị này đã bị thu hồi từ xa. Vui lòng đăng nhập lại.") {
+        _sessionKickedFlow.tryEmit(reason)
     }
 }

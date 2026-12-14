@@ -141,7 +141,6 @@ data class UserSearchResult(
 }
 
 data class UserMeProfile(
-
     val id: String = "",
     val username: String = "",
     val displayName: String = "",
@@ -149,4 +148,13 @@ data class UserMeProfile(
     val bio: String = "",
     val retentionDays: Int = 29,
     val avatarUrl: String = ""
+)
+
+data class BlockedUserItem(
+    val userId: String,
+    val username: String = "",
+    val displayName: String = "",
+    val avatarUrl: String = "",
+    val reason: String = "",
+    val createdAt: Long = 0L
 )

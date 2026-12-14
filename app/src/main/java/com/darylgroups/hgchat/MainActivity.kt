@@ -602,6 +602,25 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
 
+                        LaunchedEffect(Unit) {
+                            HgRealtimeBus.sessionKickedFlow.collect { kickMsg ->
+                                if (authTokenState.isNotEmpty() || FirebaseAuth.getInstance().currentUser != null) {
+                                    teardownActiveCallOverlay(clearNotifier = true)
+                                    incomingCallPromptState = null
+                                    tokenStore.clearSessionCache()
+                                    HgZeroKnowledgeE2ee.clearMemoryCache()
+                                    com.darylgroups.hgchat.data.ws.HgOfflineOutboxStore.clearAll()
+                                    apiClient.clearE2eeSessionState()
+                                    bridge.onLogout()
+                                    FirebaseAuth.getInstance().signOut()
+                                    authTokenState = ""
+                                    currentUserIdState = ""
+                                    selectedChat = null
+                                    authErrorState = kickMsg
+                                }
+                            }
+                        }
+
                         // main-inbox-call-socket
                         LaunchedEffect(authTokenState) {
                             if (authTokenState.isEmpty()) {
@@ -613,6 +632,20 @@ class MainActivity : AppCompatActivity() {
                                 onPacket = { pkt ->
                                     HgRealtimeBus.emitInboxPacket(pkt)
                                     val ev = pkt.optString("event").ifBlank { pkt.optString("type") }
+                                    if (ev == "session_kicked") {
+                                        val myDev = tokenStore.getOrCreateDeviceId()
+                                        val revDev = pkt.optString("revoked_device_id")
+                                        val actDev = pkt.optString("active_device_id")
+                                        val kicked = when {
+                                            revDev.isNotBlank() -> revDev == myDev
+                                            actDev.isNotBlank() -> actDev != myDev
+                                            else -> true
+                                        }
+                                        if (kicked) {
+                                            HgRealtimeBus.emitSessionKicked()
+                                            return@openInboxSocket
+                                        }
+                                    }
                                     val cid = pkt.optString("chat_id", pkt.optString("chatId"))
                                     if (ev == "e2ee_key_rotation" && cid.isNotEmpty()) {
                                         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {

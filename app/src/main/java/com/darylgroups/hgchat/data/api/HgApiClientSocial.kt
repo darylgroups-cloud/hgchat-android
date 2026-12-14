@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import com.darylgroups.hgchat.crypto.HgZeroKnowledgeE2ee
 import com.darylgroups.hgchat.BuildConfig
+import com.darylgroups.hgchat.data.model.BlockedUserItem
 import com.darylgroups.hgchat.data.model.ChatMessage
 import com.darylgroups.hgchat.data.model.ChatSummary
 import com.darylgroups.hgchat.data.model.ContactItem
@@ -209,15 +210,26 @@ suspend fun HgApiClient.fetchAccountSecurityBundle(): AccountSecurityBundle? = w
                 retentionDays = retDays,
                 avatarUrl = u.optString("avatar_url", "")
             )
+            val curRawDev = root.optString("current_raw_device_id").ifBlank { store.getOrCreateDeviceId() }
+            val userPrefix = if (prof.id.isNotBlank()) "${prof.id}_" else ""
             val devArr = root.optJSONArray("devices") ?: JSONArray()
             val devList = mutableListOf<DeviceSessionItem>()
             for (i in 0 until devArr.length()) {
                 val d = devArr.optJSONObject(i) ?: continue
                 val did = d.optString("device_id").ifBlank { d.optString("id") }
                 if (did.isBlank()) continue
-                val isCur = did == curDev || did == store.getOrCreateDeviceId()
-                val plat = d.optString("platform").ifBlank { if (did.startsWith("and_")) "Android" else "Web / PWA" }
+                val rawDid = d.optString("raw_device_id").ifBlank {
+                    if (userPrefix.isNotEmpty() && did.startsWith(userPrefix)) did.removePrefix(userPrefix) else did
+                }
+                val isCur = did == curDev || rawDid == curRawDev || rawDid == store.getOrCreateDeviceId()
                 val rawDevName = d.optString("device_name").ifBlank { d.optString("user_agent") }
+                val plat = d.optString("platform").ifBlank {
+                    if (rawDid.startsWith("and_", ignoreCase = true) || rawDevName.contains("Android", ignoreCase = true)) {
+                        "Android"
+                    } else {
+                        "Web / PWA"
+                    }
+                }
                 devList.add(
                     DeviceSessionItem(
                         deviceId = did,
@@ -280,13 +292,11 @@ suspend fun HgApiClient.updateProfileAndSettings(
 
 suspend fun HgApiClient.setup2FA(): Result<String> = withContext(Dispatchers.IO) {
     runCatching {
-        val token = getFreshAuthToken(false)
         val req = Request.Builder()
             .url("${BuildConfig.BASE_URL}/api/2fa/setup")
-            .header("Authorization", "Bearer $token")
-            .post("{}".toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .post("{}".toRequestBody(jsonMedia))
             .build()
-        rawMediaHttp.newCall(req).execute().use { res ->
+        okHttp.newCall(req).execute().use { res ->
             val obj = JSONObject(res.body?.string().orEmpty())
             if (!res.isSuccessful) throw IllegalStateException(obj.optString("error", "Không thể tạo mã 2FA"))
             obj.optString("secret").ifBlank { throw IllegalStateException("Thiếu khóa bí mật 2FA") }
@@ -296,16 +306,14 @@ suspend fun HgApiClient.setup2FA(): Result<String> = withContext(Dispatchers.IO)
 
 suspend fun HgApiClient.verify2FA(code: String): Result<Boolean> = withContext(Dispatchers.IO) {
     runCatching {
-        val token = getFreshAuthToken(false)
         val body = JSONObject().apply { put("code", code.trim()) }
             .toString()
-            .toRequestBody("application/json; charset=utf-8".toMediaType())
+            .toRequestBody(jsonMedia)
         val req = Request.Builder()
             .url("${BuildConfig.BASE_URL}/api/2fa/verify")
-            .header("Authorization", "Bearer $token")
             .post(body)
             .build()
-        rawMediaHttp.newCall(req).execute().use { res ->
+        okHttp.newCall(req).execute().use { res ->
             if (res.isSuccessful) true
             else {
                 val err = runCatching { JSONObject(res.body?.string().orEmpty()).optString("error") }.getOrNull().orEmpty()
@@ -315,20 +323,110 @@ suspend fun HgApiClient.verify2FA(code: String): Result<Boolean> = withContext(D
     }
 }
 
+suspend fun HgApiClient.disable2FA(code: String): Result<Boolean> = withContext(Dispatchers.IO) {
+    runCatching {
+        val body = JSONObject().apply { put("code", code.trim()) }
+            .toString()
+            .toRequestBody(jsonMedia)
+        val req = Request.Builder()
+            .url("${BuildConfig.BASE_URL}/api/2fa/disable")
+            .post(body)
+            .build()
+        okHttp.newCall(req).execute().use { res ->
+            if (res.isSuccessful) true
+            else {
+                val err = runCatching { JSONObject(res.body?.string().orEmpty()).optString("error") }.getOrNull().orEmpty()
+                throw IllegalStateException(err.ifBlank { "Không thể tắt 2FA (kiểm tra mã 6 số)" })
+            }
+        }
+    }
+}
+
 suspend fun HgApiClient.revokeDeviceSession(deviceId: String? = null, allOthers: Boolean = false): Boolean = withContext(Dispatchers.IO) {
     runCatching {
-        val token = getFreshAuthToken(false)
         val payload = JSONObject().apply {
             if (!deviceId.isNullOrBlank()) put("device_id", deviceId)
             if (allOthers) put("all_others", true)
         }
         val req = Request.Builder()
             .url("${BuildConfig.BASE_URL}/api/devices/revoke")
-            .header("Authorization", "Bearer $token")
-            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .post(payload.toString().toRequestBody(jsonMedia))
             .build()
-        rawMediaHttp.newCall(req).execute().use { it.isSuccessful }
+        okHttp.newCall(req).execute().use { it.isSuccessful }
     }.getOrDefault(false)
+}
+
+suspend fun HgApiClient.fetchBlockedUsers(): List<BlockedUserItem> = withContext(Dispatchers.IO) {
+    runCatching {
+        val req = Request.Builder()
+            .url("${BuildConfig.BASE_URL}/api/safety/blocks")
+            .get()
+            .build()
+        okHttp.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@withContext emptyList()
+            val root = JSONObject(res.body?.string().orEmpty())
+            val arr = root.optJSONArray("blocks") ?: JSONArray()
+            val list = mutableListOf<BlockedUserItem>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val uid = o.optString("user_id")
+                if (uid.isBlank()) continue
+                list.add(
+                    BlockedUserItem(
+                        userId = uid,
+                        username = o.optString("username", ""),
+                        displayName = o.optString("display_name", "Người dùng"),
+                        avatarUrl = o.optString("avatar_url", ""),
+                        reason = o.optString("reason", ""),
+                        createdAt = o.optLong("created_at", 0L)
+                    )
+                )
+            }
+            list
+        }
+    }.getOrDefault(emptyList())
+}
+
+suspend fun HgApiClient.blockUser(targetUserId: String, reason: String = ""): Result<Boolean> = withContext(Dispatchers.IO) {
+    runCatching {
+        if (targetUserId.isBlank()) throw IllegalArgumentException("Thiếu ID người dùng")
+        val payload = JSONObject().apply {
+            put("target_user_id", targetUserId.trim())
+            put("kind", "block")
+            if (reason.isNotBlank()) put("reason", reason.trim())
+        }
+        val req = Request.Builder()
+            .url("${BuildConfig.BASE_URL}/api/safety/block")
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .build()
+        okHttp.newCall(req).execute().use { res ->
+            if (res.isSuccessful) true
+            else {
+                val err = runCatching { JSONObject(res.body?.string().orEmpty()).optString("error") }.getOrNull().orEmpty()
+                throw IllegalStateException(err.ifBlank { "Không thể chặn người dùng này" })
+            }
+        }
+    }
+}
+
+suspend fun HgApiClient.unblockUser(targetUserId: String): Result<Boolean> = withContext(Dispatchers.IO) {
+    runCatching {
+        if (targetUserId.isBlank()) throw IllegalArgumentException("Thiếu ID người dùng")
+        val payload = JSONObject().apply {
+            put("target_user_id", targetUserId.trim())
+        }
+        val req = Request.Builder()
+            .url("${BuildConfig.BASE_URL}/api/safety/unblock")
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .build()
+        okHttp.newCall(req).execute().use { res ->
+            if (res.isSuccessful) true
+            else {
+                val err = runCatching { JSONObject(res.body?.string().orEmpty()).optString("error") }.getOrNull().orEmpty()
+                throw IllegalStateException(err.ifBlank { "Không thể bỏ chặn người dùng này" })
+            }
+        }
+    }
 }
 
 suspend fun HgApiClient.uploadAvatar(jpegBytes: ByteArray): Result<String> = withContext(Dispatchers.IO) {
