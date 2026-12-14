@@ -1,7 +1,5 @@
 package com.darylgroups.hgchat.ui.inbox
-import kotlinx.coroutines.launch
 
-import com.darylgroups.hgchat.HgUiCache
 import android.content.Context
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -44,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -54,18 +53,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.darylgroups.hgchat.HgUiCache
 import com.darylgroups.hgchat.R
-import com.darylgroups.hgchat.data.api.HgApiClient
 import com.darylgroups.hgchat.data.api.*
+import com.darylgroups.hgchat.data.api.HgApiClient
 import com.darylgroups.hgchat.data.model.ChatSummary
 import com.darylgroups.hgchat.data.model.ContactItem
-import com.darylgroups.hgchat.data.model.UserMeProfile
-import com.darylgroups.hgchat.ui.components.SwipeableConversationContainer
-import com.darylgroups.hgchat.ui.components.HgSearchBar
-import com.darylgroups.hgchat.ui.components.HgEmptyState
-import com.darylgroups.hgchat.ui.components.HgUnreadBadge
-import com.darylgroups.hgchat.ui.components.HgOnlineDot
-import com.darylgroups.hgchat.ui.components.HgIconButton
+import com.darylgroups.hgchat.ui.components.*
 import com.darylgroups.hgchat.ui.contacts.ContactsScreen
 import com.darylgroups.hgchat.ui.contacts.QrFriendScannerScreen
 import com.darylgroups.hgchat.ui.profile.ProfileQrScreen
@@ -73,6 +67,7 @@ import com.darylgroups.hgchat.ui.settings.SettingsSecurityScreen
 import com.darylgroups.hgchat.ui.theme.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -90,7 +85,7 @@ fun ChatListScreen(
     val initialCachedChats = remember(apiClient) { apiClient.getCachedChats() }
     var chats by remember { mutableStateOf(initialCachedChats) }
     var friends by remember { mutableStateOf<List<ContactItem>>((HgUiCache.contactsSnapshot as? List<ContactItem>) ?: emptyList()) }
-    androidx.compose.runtime.LaunchedEffect(friends) { if (friends.isNotEmpty()) HgUiCache.contactsSnapshot = friends }
+    LaunchedEffect(friends) { if (friends.isNotEmpty()) HgUiCache.contactsSnapshot = friends }
     var meProfile by remember { mutableStateOf(apiClient.getCachedMe()) }
     var loading by remember { mutableStateOf(initialCachedChats.isEmpty()) }
     var refreshing by remember { mutableStateOf(false) }
@@ -251,594 +246,506 @@ fun ChatListScreen(
         )
     }
 
-    Scaffold(
-        containerColor = HgBgDark,
-        snackbarHost = {
-            SnackbarHost(hostState = snackbarHostState) { data ->
-                Snackbar(
-                    snackbarData = data,
-                    containerColor = HgSurfaceElevated,
-                    contentColor = HgTextPrimary,
-                    actionColor = HgPrimarySky,
-                    shape = RoundedCornerShape(14.dp)
-                )
-            }
-        },
-        topBar = {
-            Column(modifier = Modifier.background(HgBgDark)) {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = RoundedCornerShape(11.dp),
-                                border = BorderStroke(1.2.dp, HgGoldBorderBrush),
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.logo),
-                                    contentDescription = "HG CHAT",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            Spacer(Modifier.width(11.dp))
-                            Column {
-                                HgNeonText(
-                                    text = when (selectedTab) {
-                                        0 -> "HG CHAT"
-                                        1 -> "Nhóm trò chuyện"
-                                        2 -> "Danh bạ"
-                                        else -> "Hồ sơ cá nhân"
-                                    },
-                                    fontSize = 19.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = 0.3.sp
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.5.dp)
-                                            .clip(CircleShape)
-                                            .background(if (wsConnected) HgAccentEmerald else Color(0xFFF59E0B))
-                                    )
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        text = if (wsConnected) "Trực tuyến • Mã hóa E2EE" else "Kết nối bảo mật E2EE",
-                                        fontSize = 11.sp,
-                                        color = if (wsConnected) HgAccentEmerald else HgPrimarySky,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    actions = {
-                        when (selectedTab) {
-                            0 -> {
-                                Surface(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        showQuickQrScanner = true
-                                    },
-                                    shape = CircleShape,
-                                    color = HgSurfaceElevated,
-                                    border = BorderStroke(1.dp, HgPrimarySky.copy(alpha = 0.32f)),
-                                    modifier = Modifier.padding(end = 12.dp).size(36.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.QrCodeScanner,
-                                            contentDescription = "Quét QR kết bạn",
-                                            tint = HgPrimarySky,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            3 -> {
-                                Surface(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        showSettingsScreen = true
-                                    },
-                                    shape = CircleShape,
-                                    color = HgSurfaceElevated,
-                                    border = BorderStroke(1.dp, HgPrimarySky.copy(alpha = 0.32f)),
-                                    modifier = Modifier.padding(end = 12.dp).size(36.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Settings,
-                                            contentDescription = "Cài đặt",
-                                            tint = HgPrimarySky,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                )
-            }
-        },
-        bottomBar = {
-            Column(
-                modifier = Modifier
-                    .background(HgSurfaceDark)
-                    .navigationBarsPadding()
-            ) {
-                HorizontalDivider(color = HgBorderSubtle, thickness = 0.8.dp)
-                NavigationBar(
-                    containerColor = Color.Transparent,
-                    tonalElevation = 0.dp,
-                    windowInsets = WindowInsets(0, 0, 0, 0),
-                    modifier = Modifier.height(60.dp)
-                ) {
-                    NavigationBarItem(
-                        selected = selectedTab == 0,
-                        onClick = { if (selectedTab != 0) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); selectedTab = 0 } },
-                        icon = {
-                            BadgedBox(
-                                badge = {
-                                    if (directUnread > 0) {
-                                        Badge(containerColor = HgPrimaryDeep, contentColor = Color.White) {
-                                            Text(if (directUnread > 99) "99+" else directUnread.toString(), fontSize = 10.sp)
-                                        }
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = if (selectedTab == 0) Icons.AutoMirrored.Rounded.Chat else Icons.Outlined.ChatBubbleOutline,
-                                    contentDescription = "Tin nhắn",
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
-                        },
-                        label = { Text("Tin nhắn", fontWeight = FontWeight.SemiBold, fontSize = 11.sp, maxLines = 1) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = HgPrimarySky,
-                            selectedTextColor = HgPrimarySky,
-                            indicatorColor = HgPrimarySky.copy(alpha = 0.16f),
-                            unselectedIconColor = HgTextMuted,
-                            unselectedTextColor = HgTextMuted
-                        )
-                    )
-
-                    NavigationBarItem(
-                        selected = selectedTab == 1,
-                        onClick = { if (selectedTab != 1) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); selectedTab = 1 } },
-                        icon = {
-                            BadgedBox(
-                                badge = {
-                                    if (groupUnread > 0) {
-                                        Badge(containerColor = HgPrimaryDeep, contentColor = Color.White) {
-                                            Text(if (groupUnread > 99) "99+" else groupUnread.toString(), fontSize = 10.sp)
-                                        }
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = if (selectedTab == 1) Icons.Rounded.Groups else Icons.Outlined.Groups,
-                                    contentDescription = "Nhóm",
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        },
-                        label = { Text("Nhóm", fontWeight = FontWeight.SemiBold, fontSize = 11.sp, maxLines = 1) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = HgPrimarySky,
-                            selectedTextColor = HgPrimarySky,
-                            indicatorColor = HgPrimarySky.copy(alpha = 0.16f),
-                            unselectedIconColor = HgTextMuted,
-                            unselectedTextColor = HgTextMuted
-                        )
-                    )
-
-                    NavigationBarItem(
-                        selected = selectedTab == 2,
-                        onClick = { if (selectedTab != 2) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); selectedTab = 2 } },
-                        icon = {
-                            BadgedBox(
-                                badge = {
-                                    if (incomingReqCount > 0) {
-                                        Badge(containerColor = HgDangerRose, contentColor = Color.White) {
-                                            Text(incomingReqCount.toString(), fontSize = 10.sp)
-                                        }
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = if (selectedTab == 2) Icons.Rounded.People else Icons.Outlined.PeopleOutline,
-                                    contentDescription = "Danh bạ",
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        },
-                        label = { Text("Danh bạ", fontWeight = FontWeight.SemiBold, fontSize = 11.sp, maxLines = 1) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = HgPrimarySky,
-                            selectedTextColor = HgPrimarySky,
-                            indicatorColor = HgPrimarySky.copy(alpha = 0.16f),
-                            unselectedIconColor = HgTextMuted,
-                            unselectedTextColor = HgTextMuted
-                        )
-                    )
-
-                    NavigationBarItem(
-                        selected = selectedTab == 3,
-                        onClick = { if (selectedTab != 3) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); selectedTab = 3 } },
-                        icon = {
-                            Icon(
-                                imageVector = if (selectedTab == 3) Icons.Rounded.Person else Icons.Outlined.PersonOutline,
-                                contentDescription = "Cá nhân",
-                                modifier = Modifier.size(22.dp)
-                            )
-                        },
-                        label = { Text("Cá nhân", fontWeight = FontWeight.SemiBold, fontSize = 11.sp, maxLines = 1) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = HgPrimarySky,
-                            selectedTextColor = HgPrimarySky,
-                            indicatorColor = HgPrimarySky.copy(alpha = 0.16f),
-                            unselectedIconColor = HgTextMuted,
-                            unselectedTextColor = HgTextMuted
-                        )
+    // Nền không gian khói thủy tinh lỏng carbon2 (.hg-app-shell)
+    HgLiquidSmokeBackground(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            snackbarHost = {
+                SnackbarHost(hostState = snackbarHostState) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        containerColor = HgSurfaceSolid,
+                        contentColor = HgTextPrimary,
+                        actionColor = HgPearl,
+                        shape = RoundedCornerShape(16.dp)
                     )
                 }
-            }
-        }
-    ) { padding ->
-        AnimatedContent(
-            targetState = selectedTab,
-            transitionSpec = {
-                fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(130))
             },
-            label = "main_tab_transition",
-            modifier = Modifier
-                .fillMaxSize()
-                .background(HgAmbientBgBrush)
-                .padding(padding)
-        ) { currentTab ->
-            when (currentTab) {
-                0 -> {
-                    PullToRefreshBox(
-                        isRefreshing = refreshing,
-                        onRefresh = { reloadAll(isUserPull = true) },
-                        modifier = Modifier.fillMaxSize()
+            topBar = {
+                // Đảo Header nổi bo góc 24dp với dải carbon3 (.hg-carbon-header) & đế huy hiệu carbon3 (.hg-carbon-medallion)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    HgCarbonHeaderSurface(
+                        cornerRadius = 24.dp,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            HgSearchBar(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                placeholder = "Tìm kiếm tin nhắn...",
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                            )
-
-                            if (directUnread > 0 || unreadOnly) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
-                                ) {
-                                    FilterChip(
-                                        selected = !unreadOnly,
-                                        onClick = { unreadOnly = false },
-                                        modifier = Modifier.height(30.dp),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = HgPrimaryDeep,
-                                            selectedLabelColor = Color.White
-                                        ),
-                                        label = { Text("Tất cả", fontSize = 11.5.sp) }
-                                    )
-                                    FilterChip(
-                                        selected = unreadOnly,
-                                        onClick = { unreadOnly = !unreadOnly },
-                                        modifier = Modifier.height(30.dp),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = HgPrimaryDeep,
-                                            selectedLabelColor = Color.White
-                                        ),
-                                        label = { Text("Chưa đọc ($directUnread)", fontSize = 11.5.sp) }
-                                    )
-                                }
-                            }
-
-                            if (onlineDirectChats.isNotEmpty() && searchQuery.isBlank() && !unreadOnly) {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    items(onlineDirectChats, key = { "online_" + it.id }) { peer ->
-                                        val pColor = hgAvatarColor(peer.title)
-                                        val pInit = peer.title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "H"
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            modifier = Modifier
-                                                .width(60.dp)
-                                                .clickable { onOpenChat(peer) }
-                                        ) {
-                                            Box(modifier = Modifier.size(50.dp)) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .clip(CircleShape)
-                                                        .border(1.5.dp, HgAccentEmerald.copy(alpha = 0.75f), CircleShape)
-                                                        .padding(3.dp)
-                                                        .clip(CircleShape)
-                                                        .background(pColor.copy(alpha = 0.24f)),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(pInit, color = pColor, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                                                }
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(13.dp)
-                                                        .align(Alignment.BottomEnd)
-                                                        .clip(CircleShape)
-                                                        .background(HgBgDark)
-                                                        .padding(2.dp)
-                                                        .clip(CircleShape)
-                                                        .background(HgAccentEmerald)
-                                                )
-                                            }
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(
-                                                text = peer.title,
-                                                color = HgTextPrimary,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (loading) {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(color = HgPrimarySky)
-                                }
-                            } else if (filteredDirect.isEmpty()) {
-                                HgEmptyState(
-                                    icon = Icons.AutoMirrored.Rounded.Chat,
-                                    title = if (unreadOnly) "Không có tin chưa đọc" else if (searchQuery.isNotBlank()) "Không tìm thấy" else "Chưa có cuộc trò chuyện",
-                                    subtitle = when {
-                                        unreadOnly -> "Bạn đã đọc hết tất cả tin nhắn."
-                                        searchQuery.isNotBlank() -> "Thử từ khóa khác hoặc xóa ô tìm kiếm."
-                                        else -> "Thêm bạn bè hoặc quét QR để bắt đầu nhắn tin & gọi bảo mật."
-                                    },
-                                    actionLabel = when {
-                                        unreadOnly -> "Xem tất cả"
-                                        searchQuery.isNotBlank() -> "Xóa tìm kiếm"
-                                        else -> "Tìm bạn bè"
-                                    },
-                                    onAction = {
-                                        when {
-                                            unreadOnly -> unreadOnly = false
-                                            searchQuery.isNotBlank() -> searchQuery = ""
-                                            else -> selectedTab = 2
-                                        }
-                                    }
-                                )
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(9.dp)
-                                ) {
-                                    items(filteredDirect, key = { it.id }) { chat ->
-                                        val isPinned = chat.id in pinnedIds
-                                        SwipeableConversationContainer(
-                                            isPinned = isPinned,
-                                            onTogglePin = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                togglePinChat(chat.id)
-                                            },
-                                            onDeleteConfirmed = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                hideOrDeleteChat(chat.id)
-                                            }
-                                        ) {
-                                            ChatRowItem(
-                                                chat = chat,
-                                                isPinned = isPinned,
-                                                onClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    onOpenChat(chat)
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                1 -> {
-                    PullToRefreshBox(
-                        isRefreshing = refreshing,
-                        onRefresh = { reloadAll(isUserPull = true) },
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
                             ) {
-                                HgSlimSearchBar(
-                                    value = groupSearchQuery,
-                                    onValueChange = { groupSearchQuery = it },
-                                    placeholder = "Tìm nhóm...",
-                                    modifier = Modifier.weight(1f)
-                                )
-
-                                Surface(
-                                    onClick = { showJoinGroupSheet = true },
-                                    shape = CircleShape,
-                                    color = HgSurfaceElevated,
-                                    border = BorderStroke(1.dp, HgPrimarySky.copy(alpha = 0.45f)),
-                                    modifier = Modifier.height(40.dp)
+                                HgCarbonMedallion(
+                                    size = 40.dp,
+                                    cornerRadius = 13.dp
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 11.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.Groups, contentDescription = null, tint = HgPrimarySky, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Mã mời", color = HgPrimarySky, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                    }
+                                    Image(
+                                        painter = painterResource(id = R.drawable.logo),
+                                        contentDescription = "HG CHAT",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(3.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                    )
                                 }
-
-                                Surface(
-                                    onClick = { showCreateGroupSheet = true },
-                                    shape = CircleShape,
-                                    color = HgPrimaryDeep,
-                                    border = BorderStroke(1.dp, HgSkyBorderBrush),
-                                    modifier = Modifier.height(40.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 12.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.GroupAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Tạo nhóm", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Spacer(Modifier.width(11.dp))
+                                Column {
+                                    HgNeonText(
+                                        text = when (selectedTab) {
+                                            0 -> "HG CHAT"
+                                            1 -> "Nhóm trò chuyện"
+                                            2 -> "Danh bạ"
+                                            else -> "Hồ sơ cá nhân"
+                                        },
+                                        fontSize = 18.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.4.sp
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.5.dp)
+                                                .clip(CircleShape)
+                                                .background(if (wsConnected) HgAccentEmerald else HgPlatinum)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = if (wsConnected) "Trực tuyến • Mã hóa E2EE" else "Kết nối bảo mật E2EE",
+                                            fontSize = 11.sp,
+                                            color = if (wsConnected) HgAccentEmerald else HgTextMuted,
+                                            fontWeight = FontWeight.Medium
+                                        )
                                     }
                                 }
                             }
 
-                            if (loading) {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(color = HgPrimarySky)
+                            when (selectedTab) {
+                                0 -> {
+                                    HgIconButton(
+                                        icon = Icons.Rounded.QrCodeScanner,
+                                        contentDescription = "Quét QR kết bạn",
+                                        onClick = { showQuickQrScanner = true },
+                                        size = 38.dp,
+                                        iconSize = 18.dp
+                                    )
                                 }
-                            } else if (filteredGroups.isEmpty()) {
-                                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                                    Surface(
-                                        color = HgSurfaceDark,
-                                        shape = RoundedCornerShape(22.dp),
-                                        border = BorderStroke(1.dp, HgCardBorderBrush),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            modifier = Modifier.padding(24.dp)
+                                3 -> {
+                                    HgIconButton(
+                                        icon = Icons.Rounded.Settings,
+                                        contentDescription = "Cài đặt",
+                                        onClick = { showSettingsScreen = true },
+                                        size = 38.dp,
+                                        iconSize = 18.dp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            bottomBar = {
+                // Đảo kính điều hướng nổi (Spatial Bento Dock): carbon4 Brushed Titanium + tab chọn carbon1 Forged Carbon
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    HgTitaniumSurface(
+                        cornerRadius = 24.dp,
+                        titaniumAlpha = 0.17f,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            HgDockNavItem(
+                                selected = selectedTab == 0,
+                                label = "Tin nhắn",
+                                selectedIcon = Icons.AutoMirrored.Rounded.Chat,
+                                unselectedIcon = Icons.Outlined.ChatBubbleOutline,
+                                badgeCount = directUnread,
+                                badgeIsAlert = false,
+                                onClick = {
+                                    if (selectedTab != 0) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selectedTab = 0
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            HgDockNavItem(
+                                selected = selectedTab == 1,
+                                label = "Nhóm",
+                                selectedIcon = Icons.Rounded.Groups,
+                                unselectedIcon = Icons.Outlined.Groups,
+                                badgeCount = groupUnread,
+                                badgeIsAlert = false,
+                                onClick = {
+                                    if (selectedTab != 1) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selectedTab = 1
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            HgDockNavItem(
+                                selected = selectedTab == 2,
+                                label = "Danh bạ",
+                                selectedIcon = Icons.Rounded.People,
+                                unselectedIcon = Icons.Outlined.PeopleOutline,
+                                badgeCount = incomingReqCount,
+                                badgeIsAlert = true,
+                                onClick = {
+                                    if (selectedTab != 2) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selectedTab = 2
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            HgDockNavItem(
+                                selected = selectedTab == 3,
+                                label = "Cá nhân",
+                                selectedIcon = Icons.Rounded.Person,
+                                unselectedIcon = Icons.Outlined.PersonOutline,
+                                badgeCount = 0,
+                                badgeIsAlert = false,
+                                onClick = {
+                                    if (selectedTab != 3) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selectedTab = 3
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        ) { padding ->
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(130))
+                },
+                label = "main_tab_transition",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) { currentTab ->
+                when (currentTab) {
+                    0 -> {
+                        // Đảo kính nổi Sidebar/Inbox (.hg-sidebar: carbon4 Brushed Titanium dưới kính khói trắng bo góc 24dp)
+                        HgTitaniumSurface(
+                            cornerRadius = 24.dp,
+                            titaniumAlpha = 0.14f,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp, vertical = 2.dp)
+                        ) {
+                            PullToRefreshBox(
+                                isRefreshing = refreshing,
+                                onRefresh = { reloadAll(isUserPull = true) },
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    HgSearchBar(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it },
+                                        placeholder = "Tìm kiếm tin nhắn...",
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 6.dp)
+                                    )
+
+                                    if (directUnread > 0 || unreadOnly) {
+                                        HgSegmentedControl(
+                                            options = listOf("Tất cả", "Chưa đọc ($directUnread)"),
+                                            selectedIndex = if (unreadOnly) 1 else 0,
+                                            onSelect = { idx -> unreadOnly = (idx == 1) },
+                                            cornerRadius = 14.dp,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                        )
+                                    }
+
+                                    if (onlineDirectChats.isNotEmpty() && searchQuery.isBlank() && !unreadOnly) {
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(60.dp)
-                                                    .clip(CircleShape)
-                                                    .background(HgAccentEmerald.copy(alpha = 0.14f)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Groups,
-                                                    contentDescription = null,
-                                                    tint = HgAccentEmerald,
-                                                    modifier = Modifier.size(26.dp)
-                                                )
-                                            }
-                                            Spacer(Modifier.height(14.dp))
-                                            Text(
-                                                text = if (groupSearchQuery.isNotBlank()) "Không tìm thấy nhóm" else "Chưa có nhóm nào",
-                                                color = HgTextPrimary,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 16.sp
-                                            )
-                                            Spacer(Modifier.height(6.dp))
-                                            Text(
-                                                text = "Tạo nhóm để trò chuyện và gọi video nhiều người cùng lúc.",
-                                                color = HgTextMuted,
-                                                fontSize = 13.sp
-                                            )
-                                            Spacer(Modifier.height(16.dp))
-                                            Button(
-                                                onClick = { showCreateGroupSheet = true },
-                                                shape = RoundedCornerShape(14.dp),
-                                                colors = ButtonDefaults.buttonColors(containerColor = HgPrimaryDeep),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(44.dp)
-                                            ) {
-                                                Icon(Icons.Rounded.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(Modifier.width(8.dp))
-                                                Text("Tạo nhóm mới", fontWeight = FontWeight.SemiBold)
+                                            items(onlineDirectChats, key = { "online_" + it.id }) { peer ->
+                                                val pColor = hgAvatarColor(peer.title)
+                                                val pInit = peer.title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "H"
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    modifier = Modifier
+                                                        .width(58.dp)
+                                                        .clickable { onOpenChat(peer) }
+                                                ) {
+                                                    Box(modifier = Modifier.size(48.dp)) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxSize()
+                                                                .clip(CircleShape)
+                                                                .border(1.3.dp, Color.White.copy(alpha = 0.45f), CircleShape)
+                                                                .padding(3.dp)
+                                                                .clip(CircleShape)
+                                                                .background(pColor.copy(alpha = 0.20f)),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Text(pInit, color = HgPearl, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                                        }
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(13.dp)
+                                                                .align(Alignment.BottomEnd)
+                                                                .clip(CircleShape)
+                                                                .background(HgBgDark)
+                                                                .padding(2.dp)
+                                                                .clip(CircleShape)
+                                                                .background(HgAccentEmerald)
+                                                        )
+                                                    }
+                                                    Spacer(Modifier.height(4.dp))
+                                                    Text(
+                                                        text = peer.title,
+                                                        color = HgTextPrimary,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
                                             }
                                         }
                                     }
-                                }
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(9.dp)
-                                ) {
-                                    items(filteredGroups, key = { it.id }) { group ->
-                                        val isPinned = group.id in pinnedIds
-                                        SwipeableConversationContainer(
-                                            isPinned = isPinned,
-                                            onTogglePin = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                togglePinChat(group.id)
+
+                                    if (loading) {
+                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            CircularProgressIndicator(color = HgPearl)
+                                        }
+                                    } else if (filteredDirect.isEmpty()) {
+                                        HgEmptyState(
+                                            icon = Icons.AutoMirrored.Rounded.Chat,
+                                            title = if (unreadOnly) "Không có tin chưa đọc" else if (searchQuery.isNotBlank()) "Không tìm thấy" else "Chưa có cuộc trò chuyện",
+                                            subtitle = when {
+                                                unreadOnly -> "Bạn đã đọc hết tất cả tin nhắn."
+                                                searchQuery.isNotBlank() -> "Thử từ khóa khác hoặc xóa ô tìm kiếm."
+                                                else -> "Thêm bạn bè hoặc quét QR để bắt đầu nhắn tin & gọi bảo mật."
                                             },
-                                            onDeleteConfirmed = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                hideOrDeleteChat(group.id)
-                                            }
-                                        ) {
-                                            ChatRowItem(
-                                                chat = group,
-                                                isPinned = isPinned,
-                                                onClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    onOpenChat(group)
+                                            actionLabel = when {
+                                                unreadOnly -> "Xem tất cả"
+                                                searchQuery.isNotBlank() -> "Xóa tìm kiếm"
+                                                else -> "Tìm bạn bè"
+                                            },
+                                            onAction = {
+                                                when {
+                                                    unreadOnly -> unreadOnly = false
+                                                    searchQuery.isNotBlank() -> searchQuery = ""
+                                                    else -> selectedTab = 2
                                                 }
-                                            )
+                                            }
+                                        )
+                                    } else {
+                                        LazyColumn(
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            items(filteredDirect, key = { it.id }) { chat ->
+                                                val isPinned = chat.id in pinnedIds
+                                                SwipeableConversationContainer(
+                                                    isPinned = isPinned,
+                                                    onTogglePin = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        togglePinChat(chat.id)
+                                                    },
+                                                    onDeleteConfirmed = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        hideOrDeleteChat(chat.id)
+                                                    }
+                                                ) {
+                                                    ChatRowItem(
+                                                        chat = chat,
+                                                        isPinned = isPinned,
+                                                        onClick = {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            onOpenChat(chat)
+                                                        }
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                2 -> {
-                    ContactsScreen(
-                        apiClient = apiClient,
-                        onOpenChatById = { cid ->
-                            scope.launch {
-                                val fetched = apiClient.fetchChats()
-                                chats = fetched
-                                val friendTitle = friends.firstOrNull { it.chatId == cid }?.displayName?.takeIf { it.isNotBlank() }
-                                val target = fetched.find { it.id == cid }
-                                    ?: ChatSummary(
-                                        id = cid,
-                                        title = friendTitle ?: "Cuộc trò chuyện",
-                                        isGroup = false
-                                    )
-                                onOpenChat(target)
+                    1 -> {
+                        HgTitaniumSurface(
+                            cornerRadius = 24.dp,
+                            titaniumAlpha = 0.14f,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp, vertical = 2.dp)
+                        ) {
+                            PullToRefreshBox(
+                                isRefreshing = refreshing,
+                                onRefresh = { reloadAll(isUserPull = true) },
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        HgSlimSearchBar(
+                                            value = groupSearchQuery,
+                                            onValueChange = { groupSearchQuery = it },
+                                            placeholder = "Tìm nhóm...",
+                                            modifier = Modifier.weight(1f)
+                                        )
+
+                                        // Nút Secondary kính khói trắng
+                                        HgFrostedGlassSurface(
+                                            cornerRadius = 999.dp,
+                                            fillColor = Color(0x24FFFFFF),
+                                            onClick = { showJoinGroupSheet = true },
+                                            modifier = Modifier.height(40.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxHeight()
+                                                    .padding(horizontal = 11.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.Groups, contentDescription = null, tint = HgPearl, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Mã mời", color = HgPearl, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                            }
+                                        }
+
+                                        // Nút Primary carbon1 Forged Carbon
+                                        HgForgedSurface(
+                                            cornerRadius = 999.dp,
+                                            onClick = { showCreateGroupSheet = true },
+                                            modifier = Modifier.height(40.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxHeight()
+                                                    .padding(horizontal = 12.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.GroupAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Tạo nhóm", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
+
+                                    if (loading) {
+                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            CircularProgressIndicator(color = HgPearl)
+                                        }
+                                    } else if (filteredGroups.isEmpty()) {
+                                        HgEmptyState(
+                                            icon = Icons.Rounded.Groups,
+                                            title = if (groupSearchQuery.isNotBlank()) "Không tìm thấy nhóm" else "Chưa có nhóm nào",
+                                            subtitle = "Tạo nhóm để trò chuyện và gọi video bảo mật nhiều người cùng lúc.",
+                                            actionLabel = "Tạo nhóm mới",
+                                            onAction = { showCreateGroupSheet = true }
+                                        )
+                                    } else {
+                                        LazyColumn(
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            items(filteredGroups, key = { it.id }) { group ->
+                                                val isPinned = group.id in pinnedIds
+                                                SwipeableConversationContainer(
+                                                    isPinned = isPinned,
+                                                    onTogglePin = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        togglePinChat(group.id)
+                                                    },
+                                                    onDeleteConfirmed = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        hideOrDeleteChat(group.id)
+                                                    }
+                                                ) {
+                                                    ChatRowItem(
+                                                        chat = group,
+                                                        isPinned = isPinned,
+                                                        onClick = {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            onOpenChat(group)
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        },
-                        onStartCallByChatId = { cid, video ->
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onStartCall(cid, video)
                         }
-                    )
-                }
+                    }
 
-                else -> {
-                    ProfileQrScreen(
-                        initialProfile = meProfile,
-                        apiClient = apiClient,
-                        onOpenSettings = { showSettingsScreen = true },
-                        onProfileUpdated = { updated -> meProfile = updated },
-                        onLogout = onLogout
-                    )
+                    2 -> {
+                        ContactsScreen(
+                            apiClient = apiClient,
+                            onOpenChatById = { cid ->
+                                scope.launch {
+                                    val fetched = apiClient.fetchChats()
+                                    chats = fetched
+                                    val friendTitle = friends.firstOrNull { it.chatId == cid }?.displayName?.takeIf { it.isNotBlank() }
+                                    val target = fetched.find { it.id == cid }
+                                        ?: ChatSummary(
+                                            id = cid,
+                                            title = friendTitle ?: "Cuộc trò chuyện",
+                                            isGroup = false
+                                        )
+                                    onOpenChat(target)
+                                }
+                            },
+                            onStartCallByChatId = { cid, video ->
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onStartCall(cid, video)
+                            }
+                        )
+                    }
+
+                    else -> {
+                        ProfileQrScreen(
+                            initialProfile = meProfile,
+                            apiClient = apiClient,
+                            onOpenSettings = { showSettingsScreen = true },
+                            onProfileUpdated = { updated -> meProfile = updated },
+                            onLogout = onLogout
+                        )
+                    }
                 }
             }
         }
@@ -881,6 +788,80 @@ fun ChatListScreen(
 }
 
 @Composable
+private fun HgDockNavItem(
+    selected: Boolean,
+    label: String,
+    selectedIcon: ImageVector,
+    unselectedIcon: ImageVector,
+    badgeCount: Int,
+    badgeIsAlert: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val content: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 7.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            BadgedBox(
+                badge = {
+                    if (badgeCount > 0) {
+                        Badge(
+                            containerColor = if (badgeIsAlert) HgDangerRose else HgPearl,
+                            contentColor = if (badgeIsAlert) Color.White else Color(0xFF0A0C10)
+                        ) {
+                            Text(
+                                text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+            ) {
+                Icon(
+                    imageVector = if (selected) selectedIcon else unselectedIcon,
+                    contentDescription = label,
+                    tint = if (selected) Color.White else HgTextMuted,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = label,
+                color = if (selected) Color.White else HgTextMuted,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+
+    if (selected) {
+        // Tab đang chọn: carbon1 Forged Carbon (.hg-tab-active)
+        HgForgedSurface(
+            cornerRadius = 18.dp,
+            onClick = onClick,
+            modifier = modifier
+        ) {
+            content()
+        }
+    } else {
+        Box(
+            modifier = modifier
+                .clip(RoundedCornerShape(18.dp))
+                .clickable(onClick = onClick)
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
 private fun HgSlimSearchBar(
     value: String,
     onValueChange: (String) -> Unit,
@@ -890,11 +871,11 @@ private fun HgSlimSearchBar(
     var isFocused by remember { mutableStateOf(false) }
 
     Surface(
-        color = HgSurfaceDark,
+        color = HgGlassInputFill,
         shape = CircleShape,
         border = BorderStroke(
             width = 1.dp,
-            color = if (isFocused) HgPrimarySky.copy(alpha = 0.72f) else HgBorderSubtle
+            color = if (isFocused) Color.White.copy(alpha = 0.65f) else HgBorderSubtle
         ),
         modifier = modifier.height(40.dp)
     ) {
@@ -902,12 +883,13 @@ private fun HgSlimSearchBar(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxSize()
+                .background(HgGlassTopBrush)
                 .padding(start = 13.dp, end = 6.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.Search,
                 contentDescription = null,
-                tint = if (isFocused) HgPrimarySky else HgTextMuted,
+                tint = if (isFocused) HgPearl else HgTextMuted,
                 modifier = Modifier.size(17.dp)
             )
             Spacer(Modifier.width(8.dp))
@@ -933,7 +915,7 @@ private fun HgSlimSearchBar(
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Normal
                     ),
-                    cursorBrush = SolidColor(HgPrimarySky),
+                    cursorBrush = SolidColor(HgPearl),
                     modifier = Modifier
                         .fillMaxWidth()
                         .onFocusChanged { isFocused = it.isFocused }
@@ -977,25 +959,10 @@ private fun ChatRowItem(chat: ChatSummary, isPinned: Boolean = false, onClick: (
     }
     val hasUnread = chat.unreadCount > 0
 
-    Surface(
-        color = if (hasUnread) HgRowUnread else HgRowIdle,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(
-            width = 1.dp,
-            color = when {
-                hasUnread -> HgPrimarySky.copy(alpha = 0.38f)
-                isPinned -> HgGoldAccent.copy(alpha = 0.28f)
-                else -> Color.White.copy(alpha = 0.06f)
-            }
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
-    ) {
+    val rowBody: @Composable BoxScope.() -> Unit = {
         Row(
             modifier = Modifier
-                .background(if (hasUnread) HgGlassTopBrush else SolidColor(Color.Transparent))
+                .fillMaxWidth()
                 .padding(horizontal = 13.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1004,10 +971,10 @@ private fun ChatRowItem(chat: ChatSummary, isPinned: Boolean = false, onClick: (
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(if (chat.isGroup) RoundedCornerShape(16.dp) else CircleShape)
-                        .background(avatarColor.copy(alpha = 0.22f))
+                        .background(Color.White.copy(alpha = 0.09f))
                         .border(
                             width = 1.dp,
-                            color = avatarColor.copy(alpha = 0.42f),
+                            color = avatarColor.copy(alpha = 0.45f),
                             shape = if (chat.isGroup) RoundedCornerShape(16.dp) else CircleShape
                         ),
                     contentAlignment = Alignment.Center
@@ -1016,11 +983,11 @@ private fun ChatRowItem(chat: ChatSummary, isPinned: Boolean = false, onClick: (
                         Icon(
                             imageVector = Icons.Rounded.Groups,
                             contentDescription = "Nhóm",
-                            tint = avatarColor,
+                            tint = HgPearl,
                             modifier = Modifier.size(24.dp)
                         )
                     } else {
-                        Text(initial, color = avatarColor, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text(initial, color = HgPearl, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     }
                 }
                 if (chat.peerOnline && !chat.isGroup) {
@@ -1059,7 +1026,7 @@ private fun ChatRowItem(chat: ChatSummary, isPinned: Boolean = false, onClick: (
                         Icon(
                             imageVector = Icons.Rounded.PushPin,
                             contentDescription = "Đã ghim",
-                            tint = HgGoldAccent,
+                            tint = HgPlatinum,
                             modifier = Modifier.size(13.dp)
                         )
                     }
@@ -1067,7 +1034,7 @@ private fun ChatRowItem(chat: ChatSummary, isPinned: Boolean = false, onClick: (
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = timeLabel,
-                            color = if (hasUnread) HgPrimarySky else HgTextMuted,
+                            color = if (hasUnread) HgPearl else HgTextMuted,
                             fontSize = 11.sp,
                             fontWeight = if (hasUnread) FontWeight.Bold else FontWeight.Normal
                         )
@@ -1092,25 +1059,31 @@ private fun ChatRowItem(chat: ChatSummary, isPinned: Boolean = false, onClick: (
                     )
                     if (hasUnread) {
                         Spacer(Modifier.width(8.dp))
-                        Box(
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
-                                .clip(CircleShape)
-                                .background(HgOutgoingBubbleBrush)
-                                .padding(horizontal = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = if (chat.unreadCount > 99) "99+" else chat.unreadCount.toString(),
-                                color = Color.White,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                        HgUnreadBadge(count = chat.unreadCount)
                     }
                 }
             }
         }
+    }
+
+    if (hasUnread) {
+        // Dòng chat nổi bật / chưa đọc: carbon1 Forged Carbon (.hg-chat-item-active)
+        HgForgedSurface(
+            cornerRadius = 20.dp,
+            forgedAlpha = 0.36f,
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth(),
+            content = rowBody
+        )
+    } else {
+        // Dòng chat thường: Kính khói trắng thuần không dính sọc carbon dưới chữ nhỏ
+        HgFrostedGlassSurface(
+            cornerRadius = 20.dp,
+            fillColor = if (isPinned) Color(0xCC181B22) else Color(0x9E14171D),
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth(),
+            content = rowBody
+        )
     }
 }
 
@@ -1124,10 +1097,7 @@ private fun CreateGroupBottomSheet(
     var groupTitle by remember { mutableStateOf("") }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = HgSurfaceDark
-    ) {
+    HgTitaniumModalSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1141,15 +1111,8 @@ private fun CreateGroupBottomSheet(
                 onValueChange = { groupTitle = it },
                 placeholder = { Text("Tên nhóm...", color = HgTextMuted) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = HgBgDark,
-                    unfocusedContainerColor = HgBgDark,
-                    focusedBorderColor = HgPrimarySky,
-                    unfocusedBorderColor = HgBorderSubtle,
-                    focusedTextColor = HgTextPrimary,
-                    unfocusedTextColor = HgTextPrimary
-                ),
+                shape = RoundedCornerShape(15.dp),
+                colors = hgFrostedFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -1184,26 +1147,22 @@ private fun CreateGroupBottomSheet(
                 }
             }
 
-            Button(
+            HgForgedPrimaryButton(
+                text = "Tạo nhóm ngay",
+                enabled = groupTitle.trim().isNotEmpty(),
                 onClick = {
                     if (groupTitle.trim().isNotEmpty()) {
                         onCreate(groupTitle.trim(), selectedIds.toList())
                     }
                 },
-                enabled = groupTitle.trim().isNotEmpty(),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = HgPrimaryDeep),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            ) {
-                Text("Tạo nhóm ngay", fontWeight = FontWeight.Bold)
-            }
+                height = 48.dp,
+                cornerRadius = 15.dp,
+                modifier = Modifier.fillMaxWidth()
+            )
             Spacer(Modifier.height(14.dp))
         }
     }
 }
-
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1217,10 +1176,7 @@ private fun JoinGroupByCodeBottomSheet(
     var errorMsg by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
-    ModalBottomSheet(
-        onDismissRequest = { if (!busy) onDismiss() },
-        containerColor = HgSurfaceDark
-    ) {
+    HgTitaniumModalSheet(onDismissRequest = { if (!busy) onDismiss() }) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1242,23 +1198,19 @@ private fun JoinGroupByCodeBottomSheet(
                 placeholder = { Text("Ví dụ: ABC123 hoặc link mời...", color = HgTextMuted) },
                 singleLine = true,
                 enabled = !busy,
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = HgBgDark,
-                    unfocusedContainerColor = HgBgDark,
-                    focusedBorderColor = HgPrimarySky,
-                    unfocusedBorderColor = HgBorderSubtle,
-                    focusedTextColor = HgTextPrimary,
-                    unfocusedTextColor = HgTextPrimary
-                ),
+                shape = RoundedCornerShape(15.dp),
+                colors = hgFrostedFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
             if (errorMsg.isNotEmpty()) {
                 Text(errorMsg, color = HgDangerRose, fontSize = 12.sp)
             }
-            Button(
+            HgForgedPrimaryButton(
+                text = "Tham gia nhóm",
+                enabled = inviteInput.trim().isNotEmpty() && !busy,
+                busy = busy,
                 onClick = {
-                    if (inviteInput.trim().isEmpty() || busy) return@Button
+                    if (inviteInput.trim().isEmpty() || busy) return@HgForgedPrimaryButton
                     busy = true
                     errorMsg = ""
                     scope.launch {
@@ -1271,19 +1223,10 @@ private fun JoinGroupByCodeBottomSheet(
                         }
                     }
                 },
-                enabled = inviteInput.trim().isNotEmpty() && !busy,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = HgPrimaryDeep),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            ) {
-                if (busy) {
-                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                } else {
-                    Text("Tham gia nhóm", fontWeight = FontWeight.Bold)
-                }
-            }
+                height = 48.dp,
+                cornerRadius = 15.dp,
+                modifier = Modifier.fillMaxWidth()
+            )
             Spacer(Modifier.height(14.dp))
         }
     }

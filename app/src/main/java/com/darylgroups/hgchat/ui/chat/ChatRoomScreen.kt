@@ -102,6 +102,7 @@ import com.darylgroups.hgchat.data.model.ChatSummary
 import com.darylgroups.hgchat.data.ws.HgProtoSocket
 import com.darylgroups.hgchat.data.ws.HgRealtimeBus
 import com.darylgroups.hgchat.media.MediaUploadWorker
+import com.darylgroups.hgchat.ui.components.*
 import com.darylgroups.hgchat.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -986,32 +987,48 @@ fun ChatRoomScreen(
         messages.lastOrNull { it.senderId == currentUserId }?.id.orEmpty()
     }
 
+    HgLiquidSmokeBackground(modifier = Modifier.fillMaxSize()) {
     Scaffold(
-        containerColor = HgBgDark,
+        containerColor = Color.Transparent,
         topBar = {
-            Column(modifier = Modifier.background(HgSurfaceDark)) {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Header phòng chat: Kính khói trắng thuần (không dính vân carbon dưới chữ nhỏ)
+                HgFrostedGlassSurface(
+                    cornerRadius = 24.dp,
+                    fillColor = Color(0xD915181F),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 4.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Quay lại", tint = HgTextPrimary)
                         }
-                    },
-                    title = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable { showSecuritySheet = true }
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { showSecuritySheet = true }
                         ) {
                             Box(modifier = Modifier.size(40.dp)) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clip(CircleShape)
-                                        .background(avatarColor.copy(alpha = 0.24f))
-                                        .border(1.dp, avatarColor.copy(alpha = 0.45f), CircleShape),
+                                        .background(Color.White.copy(alpha = 0.10f))
+                                        .border(1.dp, avatarColor.copy(alpha = 0.5f), CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(initial, color = avatarColor, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Text(initial, color = HgPearl, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                 }
                                 if (chat.peerOnline) {
                                     Box(
@@ -1019,7 +1036,7 @@ fun ChatRoomScreen(
                                             .size(12.dp)
                                             .align(Alignment.BottomEnd)
                                             .clip(CircleShape)
-                                            .background(HgSurfaceDark)
+                                            .background(HgBgDark)
                                             .padding(1.5.dp)
                                             .clip(CircleShape)
                                             .background(HgAccentEmerald)
@@ -1028,46 +1045,49 @@ fun ChatRoomScreen(
                             }
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = chat.title,
-                                    color = HgTextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                        if (e2eeKeyChanged) {
-                            Spacer(Modifier.width(6.dp))
-                            Surface(
-                                onClick = { showSecuritySheet = true },
-                                color = HgDangerRose.copy(alpha = 0.22f),
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, HgDangerRose.copy(alpha = 0.55f))
-                            ) {
-                                Text(
-                                    text = "⚠️ ĐỔI KHÓA",
-                                    color = HgDangerRose,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                )
-                            }
-                        } else if (e2eeVerified) {
-                            Spacer(Modifier.width(6.dp))
-                            Surface(
-                                color = HgAccentEmerald.copy(alpha = 0.18f),
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, HgAccentEmerald.copy(alpha = 0.45f))
-                            ) {
-                                Text(
-                                    text = "E2EE",
-                                    color = HgAccentEmerald,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                )
-                            }
-                        }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = chat.title,
+                                        color = HgTextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (e2eeKeyChanged) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Surface(
+                                            onClick = { showSecuritySheet = true },
+                                            color = HgDangerRose.copy(alpha = 0.22f),
+                                            shape = CircleShape,
+                                            border = BorderStroke(1.dp, HgDangerRose.copy(alpha = 0.55f))
+                                        ) {
+                                            Text(
+                                                text = "⚠️ ĐỔI KHÓA",
+                                                color = HgDangerRose,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    } else if (e2eeVerified) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Surface(
+                                            color = HgAccentEmerald.copy(alpha = 0.16f),
+                                            shape = CircleShape,
+                                            border = BorderStroke(1.dp, HgAccentEmerald.copy(alpha = 0.42f))
+                                        ) {
+                                            Text(
+                                                text = "E2EE",
+                                                color = HgAccentEmerald,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 val sub = when {
                                     peerTypingName.isNotEmpty() -> "$peerTypingName đang nhập..."
                                     chat.peerOnline -> "Đang hoạt động"
@@ -1083,12 +1103,10 @@ fun ChatRoomScreen(
                                 )
                             }
                         }
-                    },
-                    actions = {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(end = 10.dp)
-                        ) {
+
+                        Spacer(Modifier.width(6.dp))
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             Surface(
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1096,16 +1114,16 @@ fun ChatRoomScreen(
                                     if (!showLocalSearch) localSearchQuery = ""
                                 },
                                 shape = CircleShape,
-                                color = if (showLocalSearch) HgPrimarySky.copy(alpha = 0.24f) else HgSurfaceDark,
-                                border = BorderStroke(1.dp, if (showLocalSearch) HgPrimarySky else HgBorderSubtle),
-                                modifier = Modifier.size(40.dp)
+                                color = if (showLocalSearch) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.10f),
+                                border = BorderStroke(1.dp, if (showLocalSearch) Color.White.copy(alpha = 0.65f) else HgBorderSubtle),
+                                modifier = Modifier.size(38.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         if (showLocalSearch) Icons.Rounded.Close else Icons.Rounded.Search,
                                         contentDescription = "Tìm tin nhắn cục bộ",
-                                        tint = if (showLocalSearch) HgPrimarySky else HgTextPrimary,
-                                        modifier = Modifier.size(19.dp)
+                                        tint = HgPearl,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -1115,12 +1133,12 @@ fun ChatRoomScreen(
                                     onStartCall(chat.id, false)
                                 },
                                 shape = CircleShape,
-                                color = HgAccentEmerald.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, HgAccentEmerald.copy(alpha = 0.35f)),
-                                modifier = Modifier.size(40.dp)
+                                color = Color.White.copy(alpha = 0.10f),
+                                border = BorderStroke(1.dp, HgBorderSubtle),
+                                modifier = Modifier.size(38.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.Call, contentDescription = "Gọi thoại", tint = HgAccentEmerald, modifier = Modifier.size(19.dp))
+                                    Icon(Icons.Rounded.Call, contentDescription = "Gọi thoại", tint = HgAccentEmerald, modifier = Modifier.size(18.dp))
                                 }
                             }
                             Surface(
@@ -1129,29 +1147,28 @@ fun ChatRoomScreen(
                                     onStartCall(chat.id, true)
                                 },
                                 shape = CircleShape,
-                                color = HgPrimarySky.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, HgPrimarySky.copy(alpha = 0.35f)),
-                                modifier = Modifier.size(40.dp)
+                                color = Color.White.copy(alpha = 0.10f),
+                                border = BorderStroke(1.dp, HgBorderSubtle),
+                                modifier = Modifier.size(38.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.Videocam, contentDescription = "Gọi video", tint = HgPrimarySky, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Rounded.Videocam, contentDescription = "Gọi video", tint = HgPearl, modifier = Modifier.size(19.dp))
                                 }
                             }
                         }
                     }
-                )
-
-                HorizontalDivider(color = HgBorderSubtle, thickness = 0.8.dp)
+                }
 
                 if (showLocalSearch) {
-                    Surface(
-                        color = HgSurfaceDark,
+                    HgFrostedGlassSurface(
+                        cornerRadius = 22.dp,
+                        fillColor = Color(0xE014171E),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             OutlinedTextField(
@@ -1159,7 +1176,7 @@ fun ChatRoomScreen(
                                 onValueChange = { localSearchQuery = it },
                                 singleLine = true,
                                 placeholder = { Text("Tìm tin nhắn (có dấu hoặc không dấu)...", fontSize = 13.sp) },
-                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = HgPrimarySky, modifier = Modifier.size(18.dp)) },
+                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = HgPlatinum, modifier = Modifier.size(18.dp)) },
                                 trailingIcon = {
                                     if (localSearchQuery.isNotEmpty()) {
                                         IconButton(onClick = { localSearchQuery = "" }) {
@@ -1168,20 +1185,16 @@ fun ChatRoomScreen(
                                     }
                                 },
                                 shape = RoundedCornerShape(14.dp),
+                                colors = hgFrostedFieldColors(),
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(
-                                    selected = !searchAllRooms,
-                                    onClick = { searchAllRooms = false },
-                                    label = { Text("Phòng này", fontSize = 12.sp) }
-                                )
-                                FilterChip(
-                                    selected = searchAllRooms,
-                                    onClick = { searchAllRooms = true },
-                                    label = { Text("Tất cả phòng (SQLCipher)", fontSize = 12.sp) }
-                                )
-                            }
+                            HgSegmentedControl(
+                                options = listOf("Phòng này", "Tất cả phòng (SQLCipher)"),
+                                selectedIndex = if (searchAllRooms) 1 else 0,
+                                onSelect = { searchAllRooms = (it == 1) },
+                                cornerRadius = 13.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                             if (localSearchQuery.isNotBlank()) {
                                 if (searchingLocal && localSearchHits.isEmpty()) {
                                     Text("Đang tìm trong kho tin nhắn cục bộ...", color = HgTextMuted, fontSize = 12.sp)
@@ -1213,7 +1226,7 @@ fun ChatRoomScreen(
                                                         }
                                                     }
                                                 },
-                                                color = HgBgDark,
+                                                color = HgGlassInputFill,
                                                 shape = RoundedCornerShape(12.dp),
                                                 border = BorderStroke(1.dp, HgBorderSubtle),
                                                 modifier = Modifier.fillMaxWidth()
@@ -1221,7 +1234,7 @@ fun ChatRoomScreen(
                                                 Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                                                     Text(
                                                         text = if (hit.senderId == currentUserId) "Bạn" else hit.senderName.ifBlank { "Thành viên" },
-                                                        color = HgPrimarySky,
+                                                        color = HgPearl,
                                                         fontSize = 11.sp,
                                                         fontWeight = FontWeight.Bold
                                                     )
@@ -1240,23 +1253,23 @@ fun ChatRoomScreen(
                             }
                         }
                     }
-                    HorizontalDivider(color = HgBorderSubtle, thickness = 0.8.dp)
                 }
 
                 if (pinnedMessage != null) {
-                    Surface(
-                        color = Color(0x1EF5D061),
+                    HgFrostedGlassSurface(
+                        cornerRadius = 16.dp,
+                        fillColor = Color(0xCC1B1F27),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.PushPin, contentDescription = null, tint = HgGoldAccent, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Rounded.PushPin, contentDescription = null, tint = HgPearl, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "Ghim: ${pinnedMessage.content}",
-                                color = Color(0xFFFEF08A),
+                                color = HgTextPrimary,
                                 fontSize = 12.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1268,20 +1281,25 @@ fun ChatRoomScreen(
             }
         },
         bottomBar = {
-            Surface(
-                color = HgSurfaceDark,
+            // Thanh nhập tin nhắn (Composer): Đảo kính khói trắng thuần nổi bo góc 26dp
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .imePadding()
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
             ) {
+                HgFrostedGlassSurface(
+                    cornerRadius = 26.dp,
+                    fillColor = Color(0xDF14171E),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                 Column {
-                    HorizontalDivider(color = HgBorderSubtle, thickness = 0.8.dp)
                     if (activeUploadId != null) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(HgSurfaceElevated)
+                                .background(Color.White.copy(alpha = 0.06f))
                                 .padding(horizontal = 14.dp, vertical = 8.dp)
                         ) {
                             Row(
@@ -1291,7 +1309,7 @@ fun ChatRoomScreen(
                             ) {
                                 Text(
                                     text = uploadLabel.ifBlank { "Đang tải tệp lên..." },
-                                    color = HgPrimarySky,
+                                    color = HgPearl,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
                                     modifier = Modifier.weight(1f)
@@ -1321,8 +1339,8 @@ fun ChatRoomScreen(
                             Spacer(Modifier.height(5.dp))
                             LinearProgressIndicator(
                                 progress = { (uploadPct / 100f).coerceIn(0f, 1f) },
-                                color = HgPrimarySky,
-                                trackColor = HgBubblePeer,
+                                color = HgPearl,
+                                trackColor = Color.White.copy(alpha = 0.16f),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(4.dp)
@@ -1347,14 +1365,14 @@ fun ChatRoomScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(HgSurfaceElevated)
+                                .background(Color.White.copy(alpha = 0.06f))
                                 .padding(horizontal = 14.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = if (editingTarget != null) Icons.Rounded.Edit else Icons.AutoMirrored.Rounded.Reply,
                                 contentDescription = null,
-                                tint = HgPrimarySky,
+                                tint = HgPearl,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(8.dp))
@@ -1436,19 +1454,19 @@ fun ChatRoomScreen(
                                                 .width(3.dp)
                                                 .height((24f * barH).dp)
                                                 .clip(CircleShape)
-                                                .background(HgPrimarySky)
+                                                .background(HgPearl)
                                         )
                                     }
                                 }
                             }
-                            IconButton(
+                            HgForgedSurface(
+                                cornerRadius = 999.dp,
                                 onClick = { stopVoiceRecording(send = true) },
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
-                                    .background(HgOutgoingBubbleBrush)
+                                modifier = Modifier.size(44.dp)
                             ) {
-                                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Gửi ghi âm", tint = Color.White)
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Gửi ghi âm", tint = Color.White, modifier = Modifier.size(19.dp))
+                                }
                             }
                         }
                     } else {
@@ -1461,12 +1479,12 @@ fun ChatRoomScreen(
                             Surface(
                                 onClick = { showAttachMenu = true },
                                 shape = CircleShape,
-                                color = HgSurfaceElevated,
+                                color = Color.White.copy(alpha = 0.10f),
                                 border = BorderStroke(1.dp, HgBorderSubtle),
                                 modifier = Modifier.size(44.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.Add, contentDescription = "Đính kèm", tint = HgPrimarySky, modifier = Modifier.size(22.dp))
+                                    Icon(Icons.Rounded.Add, contentDescription = "Đính kèm", tint = HgPearl, modifier = Modifier.size(22.dp))
                                 }
                             }
                             Spacer(Modifier.width(8.dp))
@@ -1486,13 +1504,8 @@ fun ChatRoomScreen(
                                 },
                                 placeholder = { Text("Nhắn tin bảo mật...", color = HgTextMuted, fontSize = 14.sp) },
                                 maxLines = 4,
-                                shape = RoundedCornerShape(24.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = HgBgDark,
-                                    unfocusedContainerColor = HgBgDark,
-                                    focusedBorderColor = HgPrimarySky,
-                                    unfocusedBorderColor = HgBorderSubtle
-                                ),
+                                shape = RoundedCornerShape(22.dp),
+                                colors = hgFrostedFieldColors(),
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(Modifier.width(8.dp))
@@ -1504,19 +1517,21 @@ fun ChatRoomScreen(
                                         else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                     },
                                     shape = CircleShape,
-                                    color = HgSurfaceElevated,
-                                    border = BorderStroke(1.dp, HgPrimarySky.copy(alpha = 0.35f)),
+                                    color = Color.White.copy(alpha = 0.10f),
+                                    border = BorderStroke(1.dp, HgBorderSubtle),
                                     modifier = Modifier.size(44.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.Mic, contentDescription = "Ghi âm", tint = HgPrimarySky, modifier = Modifier.size(20.dp))
+                                        Icon(Icons.Rounded.Mic, contentDescription = "Ghi âm", tint = HgPearl, modifier = Modifier.size(20.dp))
                                     }
                                 }
                             } else {
-                                Surface(
+                                // Nút Gửi chính: carbon1 Forged Carbon (.hg-btn-primary)
+                                HgForgedSurface(
+                                    cornerRadius = 999.dp,
                                     onClick = {
                                         val text = inputText.trim()
-                                        if (text.isEmpty() || sending) return@Surface
+                                        if (text.isEmpty() || sending) return@HgForgedSurface
                                         val editObj = editingTarget
                                         val repId = replyTarget?.id.orEmpty()
                                         sending = true
@@ -1592,14 +1607,10 @@ fun ChatRoomScreen(
                                             sending = false
                                         }
                                     },
-                                    shape = CircleShape,
-                                    color = HgPrimaryDeep,
                                     modifier = Modifier.size(44.dp)
                                 ) {
                                     Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(HgOutgoingBubbleBrush),
+                                        modifier = Modifier.fillMaxSize(),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
@@ -1614,13 +1625,13 @@ fun ChatRoomScreen(
                         }
                     }
                 }
+                }
             }
         }
     ) { padding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(HgAmbientBgBrush)
                 .padding(padding)
         ) {
             if (loadingHistory && messages.isEmpty()) {
@@ -1628,7 +1639,7 @@ fun ChatRoomScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = HgPrimarySky, modifier = Modifier.size(28.dp))
+                    CircularProgressIndicator(color = HgPearl, modifier = Modifier.size(28.dp))
                 }
             } else {
                 LazyColumn(
@@ -1746,11 +1757,10 @@ fun ChatRoomScreen(
                                 .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Surface(
-                                onClick = { showSecuritySheet = true },
-                                color = HgSurfaceDark.copy(alpha = 0.88f),
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, HgAccentEmerald.copy(alpha = 0.3f))
+                            HgFrostedGlassSurface(
+                                cornerRadius = 999.dp,
+                                fillColor = Color(0xC214171D),
+                                onClick = { showSecuritySheet = true }
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1770,6 +1780,7 @@ fun ChatRoomScreen(
                 }
             }
         }
+    }
     }
 
     if (showAttachMenu) {

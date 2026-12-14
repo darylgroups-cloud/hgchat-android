@@ -188,7 +188,8 @@ fun SwipeableConversationContainer(
     if (showHideConfirm) {
         AlertDialog(
             onDismissRequest = { showHideConfirm = false },
-            containerColor = HgSurfaceDark,
+            containerColor = HgSurfaceSolid,
+            shape = RoundedCornerShape(24.dp),
             title = { Text("Xóa cuộc trò chuyện?", color = HgTextPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Text(

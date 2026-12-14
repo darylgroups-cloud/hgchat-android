@@ -62,11 +62,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.darylgroups.hgchat.BuildConfig
 import com.darylgroups.hgchat.R
+import com.darylgroups.hgchat.data.api.*
 import com.darylgroups.hgchat.data.api.AccountSecurityBundle
 import com.darylgroups.hgchat.data.api.HgApiClient
-import com.darylgroups.hgchat.data.api.*
 import com.darylgroups.hgchat.data.model.UserMeProfile
 import com.darylgroups.hgchat.security.EncryptedTokenStore
+import com.darylgroups.hgchat.ui.components.*
 import com.darylgroups.hgchat.ui.theme.*
 import com.google.firebase.auth.FirebaseAuth
 import com.google.zxing.BarcodeFormat
@@ -182,37 +183,23 @@ fun ProfileQrScreen(
     val qrPayload = remember(cleanHandle) {
         "${BuildConfig.BASE_URL}/?add=@$cleanHandle"
     }
-    val avatarColor = remember(displayName) { hgAvatarColor(displayName.ifBlank { "HG" }) }
     val initialChar = displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "H"
-
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = HgBgDark,
-        unfocusedContainerColor = HgBgDark,
-        focusedBorderColor = HgPrimarySky,
-        unfocusedBorderColor = HgBorderSubtle,
-        focusedTextColor = HgTextPrimary,
-        unfocusedTextColor = HgTextPrimary,
-        focusedLabelColor = HgPrimarySky,
-        unfocusedLabelColor = HgTextMuted
-    )
+    val fieldColors = hgFrostedFieldColors()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Surface(
-            color = HgSurfaceDark,
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, HgCardBorderBrush),
+        // Card Hồ sơ: Kính khói trắng thuần (không dính vân carbon dưới chữ nhỏ)
+        HgFrostedGlassSurface(
+            cornerRadius = 24.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier
-                    .background(HgGlassTopBrush)
-                    .padding(16.dp),
+                modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -227,7 +214,7 @@ fun ProfileQrScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clip(CircleShape)
-                                .background(avatarColor.copy(alpha = 0.24f))
+                                .background(Color.White.copy(alpha = 0.10f))
                                 .border(1.5.dp, HgGoldBorderBrush, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
@@ -240,7 +227,7 @@ fun ProfileQrScreen(
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else {
-                                Text(initialChar, color = avatarColor, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp)
+                                Text(initialChar, color = HgPearl, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp)
                             }
                             if (uploadingAvatar) {
                                 Box(
@@ -249,7 +236,7 @@ fun ProfileQrScreen(
                                         .background(Color.Black.copy(alpha = 0.5f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    CircularProgressIndicator(color = HgPrimarySky, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                                    CircularProgressIndicator(color = HgPearl, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
                                 }
                             }
                         }
@@ -258,11 +245,11 @@ fun ProfileQrScreen(
                                 .size(24.dp)
                                 .align(Alignment.BottomEnd)
                                 .clip(CircleShape)
-                                .background(HgPrimaryDeep)
-                                .border(1.5.dp, HgSurfaceDark, CircleShape),
+                                .background(HgPearl)
+                                .border(1.5.dp, HgBgDark, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.CameraAlt, contentDescription = "Đổi ảnh", tint = Color.White, modifier = Modifier.size(13.dp))
+                            Icon(Icons.Rounded.CameraAlt, contentDescription = "Đổi ảnh", tint = Color(0xFF0A0C10), modifier = Modifier.size(13.dp))
                         }
                     }
 
@@ -283,14 +270,14 @@ fun ProfileQrScreen(
                         }
                         Text(
                             text = "@$cleanHandle",
-                            color = HgPrimarySky,
+                            color = HgPlatinum,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         Spacer(Modifier.height(3.dp))
                         Text(
                             text = bio.trim().ifBlank { "Chưa có lời giới thiệu" },
-                            color = if (bio.isNotBlank()) HgTextPrimary.copy(alpha = 0.86f) else HgTextMuted,
+                            color = if (bio.isNotBlank()) HgTextPrimary.copy(alpha = 0.88f) else HgTextMuted,
                             fontStyle = if (bio.isBlank()) FontStyle.Italic else FontStyle.Normal,
                             fontSize = 12.sp,
                             maxLines = 2,
@@ -313,26 +300,39 @@ fun ProfileQrScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Button(
+                    // Nút Primary: carbon1 Forged Carbon
+                    HgForgedPrimaryButton(
+                        text = "Mã QR của tôi",
+                        leadingIcon = Icons.Rounded.QrCode2,
                         onClick = { showQrDialog = true },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = HgPrimaryDeep),
-                        modifier = Modifier.weight(1f).height(44.dp)
-                    ) {
-                        Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Mã QR của tôi", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    }
+                        height = 44.dp,
+                        cornerRadius = 14.dp,
+                        modifier = Modifier.weight(1f)
+                    )
 
-                    OutlinedButton(
+                    // Nút Secondary: Kính khói trắng thuần
+                    HgFrostedGlassSurface(
+                        cornerRadius = 14.dp,
+                        fillColor = if (editingProfile) Color(0x33FFFFFF) else Color(0x1EFFFFFF),
                         onClick = { editingProfile = !editingProfile },
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, if (editingProfile) HgPrimarySky else HgBorderSubtle),
-                        modifier = Modifier.weight(1f).height(44.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
                     ) {
-                        Icon(Icons.Rounded.Edit, contentDescription = null, tint = HgPrimarySky, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (editingProfile) "Đóng sửa" else "Sửa hồ sơ", color = HgTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = null, tint = HgPearl, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (editingProfile) "Đóng sửa" else "Sửa hồ sơ",
+                                color = HgTextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp
+                            )
+                        }
                     }
                 }
 
@@ -352,7 +352,7 @@ fun ProfileQrScreen(
                             value = username,
                             onValueChange = { username = it.lowercase().filter { ch -> ch.isLetterOrDigit() || ch == '_' || ch == '.' } },
                             label = { Text("Tên định danh (username)") },
-                            prefix = { Text("@", color = HgPrimarySky) },
+                            prefix = { Text("@", color = HgPlatinum) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             colors = fieldColors,
@@ -367,9 +367,13 @@ fun ProfileQrScreen(
                             colors = fieldColors,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Button(
+                        HgForgedPrimaryButton(
+                            text = if (saving) "Đang lưu..." else "Lưu thay đổi hồ sơ",
+                            leadingIcon = Icons.Rounded.Check,
+                            enabled = !saving,
+                            busy = saving,
                             onClick = {
-                                if (saving) return@Button
+                                if (saving) return@HgForgedPrimaryButton
                                 saving = true
                                 scope.launch {
                                     val cleanUser = username.trim().removePrefix("@")
@@ -398,15 +402,10 @@ fun ProfileQrScreen(
                                     }
                                 }
                             },
-                            enabled = !saving,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = HgPrimaryDeep),
-                            modifier = Modifier.fillMaxWidth().height(46.dp)
-                        ) {
-                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (saving) "Đang lưu..." else "Lưu thay đổi hồ sơ", fontWeight = FontWeight.Bold)
-                        }
+                            height = 46.dp,
+                            cornerRadius = 14.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
             }
@@ -416,6 +415,7 @@ fun ProfileQrScreen(
             Surface(
                 color = HgAccentEmerald.copy(alpha = 0.16f),
                 shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, HgAccentEmerald.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
@@ -428,10 +428,8 @@ fun ProfileQrScreen(
             }
         }
 
-        Surface(
-            color = HgSurfaceDark,
-            shape = RoundedCornerShape(22.dp),
-            border = BorderStroke(1.dp, HgCardBorderBrush),
+        HgFrostedGlassSurface(
+            cornerRadius = 22.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -448,10 +446,11 @@ fun ProfileQrScreen(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFFF59E0B).copy(alpha = 0.16f)),
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = HgPearl, modifier = Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(10.dp))
                         Column {
@@ -459,7 +458,8 @@ fun ProfileQrScreen(
                             Text("Bật gửi tọa độ trong phòng chat", color = HgTextMuted, fontSize = 11.sp)
                         }
                     }
-                    Switch(
+                    // Công tắc Ngọc trai phát sáng dịu + hạt đen carbon
+                    HgPearlSwitch(
                         checked = gpsEnabled,
                         onCheckedChange = { next ->
                             gpsEnabled = next
@@ -476,7 +476,7 @@ fun ProfileQrScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Surface(
-                        color = HgBgDark,
+                        color = HgGlassInputFill,
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, HgBorderSubtle),
                         modifier = Modifier.weight(1f)
@@ -485,7 +485,7 @@ fun ProfileQrScreen(
                             modifier = Modifier.padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = HgPrimarySky, modifier = Modifier.size(17.dp))
+                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = HgPearl, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(8.dp))
                             Column {
                                 Text("Tự hủy tin", color = HgTextMuted, fontSize = 11.sp)
@@ -495,7 +495,7 @@ fun ProfileQrScreen(
                     }
 
                     Surface(
-                        color = HgBgDark,
+                        color = HgGlassInputFill,
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, HgBorderSubtle),
                         modifier = Modifier.weight(1f)
@@ -527,25 +527,27 @@ fun ProfileQrScreen(
             }
         }
 
-        Surface(
+        HgFrostedGlassSurface(
+            cornerRadius = 22.dp,
+            fillColor = Color(0xCC191C24),
             onClick = onOpenSettings,
-            shape = RoundedCornerShape(22.dp),
-            color = HgSurfaceElevated,
-            border = BorderStroke(1.dp, HgPrimarySky.copy(alpha = 0.4f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(HgPrimarySky.copy(alpha = 0.16f)),
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Shield, contentDescription = null, tint = HgPrimarySky, modifier = Modifier.size(21.dp))
+                    Icon(Icons.Rounded.Shield, contentDescription = null, tint = HgPearl, modifier = Modifier.size(21.dp))
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -561,13 +563,13 @@ fun ProfileQrScreen(
                         fontSize = 11.sp
                     )
                 }
-                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = HgPrimarySky)
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = HgPlatinum)
             }
         }
 
         Button(
             onClick = { showLogoutConfirm = true },
-            colors = ButtonDefaults.buttonColors(containerColor = HgDangerRose.copy(alpha = 0.16f)),
+            colors = ButtonDefaults.buttonColors(containerColor = HgDangerRose.copy(alpha = 0.14f)),
             border = BorderStroke(1.dp, HgDangerRose.copy(alpha = 0.35f)),
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier
@@ -578,7 +580,7 @@ fun ProfileQrScreen(
             Spacer(Modifier.width(8.dp))
             Text("Đăng xuất khỏi thiết bị này", color = HgDangerRose, fontWeight = FontWeight.Bold, fontSize = 14.sp)
         }
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(12.dp))
     }
 
     if (showQrDialog) {
@@ -594,7 +596,8 @@ fun ProfileQrScreen(
     if (showLogoutConfirm) {
         AlertDialog(
             onDismissRequest = { showLogoutConfirm = false },
-            containerColor = HgSurfaceDark,
+            containerColor = HgSurfaceSolid,
+            shape = RoundedCornerShape(24.dp),
             title = { Text("Đăng xuất HG CHAT?", color = HgTextPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
@@ -633,16 +636,14 @@ fun MyQrCodeDialog(
     val qrBitmap = remember(qrPayload) { generateBrandedQrBitmap(context, qrPayload, 560) }
 
     Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            color = HgSurfaceDark,
-            shape = RoundedCornerShape(26.dp),
-            border = BorderStroke(1.2.dp, HgSkyBorderBrush),
+        // Vỏ Modal: carbon4 Brushed Titanium dưới kính khói trắng (.hg-modal-surface)
+        HgTitaniumSurface(
+            cornerRadius = 28.dp,
+            titaniumAlpha = 0.18f,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier
-                    .background(HgGlassTopBrush)
-                    .padding(18.dp),
+                modifier = Modifier.padding(18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
@@ -655,7 +656,7 @@ fun MyQrCodeDialog(
                 )
                 Text(
                     text = "@$cleanHandle",
-                    color = HgPrimarySky,
+                    color = HgPlatinum,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -663,8 +664,9 @@ fun MyQrCodeDialog(
                 if (qrBitmap != null) {
                     Surface(
                         color = Color.White,
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(22.dp),
                         border = BorderStroke(2.dp, HgGoldBorderBrush),
+                        shadowElevation = 10.dp,
                         modifier = Modifier.size(216.dp)
                     ) {
                         Image(
@@ -699,9 +701,9 @@ fun MyQrCodeDialog(
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = HgPearl, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Sao chép", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                        Text("Sao chép", color = HgTextPrimary, fontSize = 11.sp, maxLines = 1, softWrap = false)
                     }
                     OutlinedButton(
                         onClick = {
@@ -717,11 +719,12 @@ fun MyQrCodeDialog(
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Rounded.Download, contentDescription = null, tint = HgPearl, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Lưu QR", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                        Text("Lưu QR", color = HgTextPrimary, fontSize = 11.sp, maxLines = 1, softWrap = false)
                     }
-                    FilledTonalButton(
+                    HgForgedSurface(
+                        cornerRadius = 12.dp,
                         onClick = {
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
@@ -730,13 +733,19 @@ fun MyQrCodeDialog(
                             context.startActivity(Intent.createChooser(sendIntent, "Chia sẻ mã kết bạn HG CHAT"))
                             onDismiss()
                         },
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
                     ) {
-                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Chia sẻ", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Chia sẻ", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }
@@ -769,7 +778,7 @@ private fun generateBrandedQrBitmap(context: Context, content: String, sizePx: I
         val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         for (x in 0 until sizePx) {
             for (y in 0 until sizePx) {
-                bmp.setPixel(x, y, if (matrix[x, y]) AndroidColor.parseColor("#060A13") else AndroidColor.WHITE)
+                bmp.setPixel(x, y, if (matrix[x, y]) AndroidColor.parseColor("#0B0D11") else AndroidColor.WHITE)
             }
         }
         val logoRaw = BitmapFactory.decodeResource(context.resources, R.drawable.logo)
@@ -784,7 +793,7 @@ private fun generateBrandedQrBitmap(context: Context, content: String, sizePx: I
                 style = Paint.Style.FILL
             }
             val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = AndroidColor.parseColor("#0284C7")
+                color = AndroidColor.parseColor("#334155")
                 style = Paint.Style.STROKE
                 strokeWidth = 4f
             }
@@ -800,9 +809,9 @@ private fun generateBrandedQrBitmap(context: Context, content: String, sizePx: I
     }.getOrNull()
 }
 
-private fun saveQrToGallery(context: Context, bitmap: Bitmap, label: String): Boolean {
+private fun saveQrToGallery(context: Context, bitmap: Bitmap, handle: String): Boolean {
     return runCatching {
-        val filename = "HGCHAT_QR_${label}_${System.currentTimeMillis()}.png"
+        val filename = "HGCHAT_QR_${handle}_${System.currentTimeMillis()}.png"
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, filename)
             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
@@ -810,8 +819,7 @@ private fun saveQrToGallery(context: Context, bitmap: Bitmap, label: String): Bo
                 put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/HG CHAT")
             }
         }
-        val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-            ?: return false
+        val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
         context.contentResolver.openOutputStream(uri)?.use { out ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
         } ?: return false

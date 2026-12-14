@@ -10,9 +10,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Fingerprint
@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -38,6 +39,9 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.darylgroups.hgchat.ui.components.HgCarbonMedallion
+import com.darylgroups.hgchat.ui.components.HgForgedPrimaryButton
+import com.darylgroups.hgchat.ui.components.HgLiquidSmokeBackground
 import com.darylgroups.hgchat.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -72,7 +76,7 @@ fun AppLockScreen(
         initialValue = 0.94f,
         targetValue = 1.08f,
         animationSpec = infiniteRepeatable(
-            animation = tween(2000),
+            animation = tween(2200),
             repeatMode = RepeatMode.Reverse
         ),
         label = "lock_scale"
@@ -138,7 +142,6 @@ fun AppLockScreen(
         }
     }
 
-    // Tu dong bat lai van tay khi cua so da co tieu diem on dinh (tranh bi Android huy ngay lap tuc)
     LaunchedEffect(biometricEnabled, windowInfo.isWindowFocused) {
         if (biometricEnabled && windowInfo.isWindowFocused && !isPromptActive && !userCancelledBio) {
             delay(280L)
@@ -148,7 +151,6 @@ fun AppLockScreen(
         }
     }
 
-    // Dat lai trang thai neu app bi tam dung (onPause) khi he thong tat hop thoai van tay
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
@@ -161,14 +163,10 @@ fun AppLockScreen(
         }
     }
 
-    Surface(
-        color = HgBgDark,
-        modifier = Modifier.fillMaxSize()
-    ) {
+    HgLiquidSmokeBackground(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(HgAmbientBgBrush)
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(24.dp),
@@ -178,24 +176,25 @@ fun AppLockScreen(
             Box(contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(104.dp)
+                        .size(114.dp)
                         .scale(glowScale)
                         .clip(CircleShape)
                         .background(
                             Brush.radialGradient(
-                                listOf(HgPrimarySky.copy(alpha = 0.25f), Color.Transparent)
+                                listOf(Color.White.copy(alpha = 0.18f), Color.Transparent)
                             )
                         )
                 )
-                Surface(
-                    color = HgSurfaceDark,
-                    shape = CircleShape,
-                    border = BorderStroke(1.5.dp, HgSkyBorderBrush),
-                    modifier = Modifier.size(76.dp)
+                HgCarbonMedallion(
+                    size = 78.dp,
+                    cornerRadius = 26.dp
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Lock, contentDescription = null, tint = HgPrimarySky, modifier = Modifier.size(34.dp))
-                    }
+                    Icon(
+                        Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = HgPearl,
+                        modifier = Modifier.size(34.dp)
+                    )
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -223,8 +222,13 @@ fun AppLockScreen(
                         Box(
                             modifier = Modifier
                                 .size(14.dp)
+                                .then(
+                                    if (filled) Modifier.shadow(8.dp, CircleShape, ambientColor = Color.White, spotColor = Color.White)
+                                    else Modifier
+                                )
                                 .clip(CircleShape)
-                                .background(if (filled) HgPrimarySky else HgBubblePeer)
+                                .background(if (filled) HgPearl else Color.White.copy(alpha = 0.12f))
+                                .border(1.dp, if (filled) Color.White else Color.White.copy(alpha = 0.28f), CircleShape)
                         )
                     }
                 }
@@ -273,24 +277,30 @@ fun AppLockScreen(
                                             }
                                         }
                                     },
-                                    color = HgSurfaceDark,
+                                    color = HgGlassSmokeFill,
                                     shape = CircleShape,
                                     border = BorderStroke(1.dp, HgCardBorderBrush),
-                                    modifier = Modifier.size(70.dp)
+                                    shadowElevation = 8.dp,
+                                    modifier = Modifier.size(72.dp)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(HgGlassTopBrush)
+                                    ) {
                                         when (key) {
                                             "BIO" -> Icon(
                                                 Icons.Rounded.Fingerprint,
                                                 contentDescription = "Vân tay",
-                                                tint = if (biometricEnabled) HgPrimarySky else HgTextMuted,
+                                                tint = if (biometricEnabled) HgPearl else HgTextMuted,
                                                 modifier = Modifier.size(26.dp)
                                             )
                                             "DEL" -> Icon(
                                                 Icons.AutoMirrored.Rounded.Backspace,
                                                 contentDescription = "Xóa",
                                                 tint = HgTextPrimary,
-                                                modifier = Modifier.size(24.dp)
+                                                modifier = Modifier.size(23.dp)
                                             )
                                             else -> Text(key, color = HgTextPrimary, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                                         }
@@ -302,16 +312,13 @@ fun AppLockScreen(
                 }
             } else if (biometricEnabled) {
                 Spacer(Modifier.height(28.dp))
-                Button(
+                HgForgedPrimaryButton(
+                    text = "Mở khóa bằng vân tay",
+                    leadingIcon = Icons.Rounded.Fingerprint,
                     onClick = { triggerBiometric(manual = true) },
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = HgPrimaryDeep),
-                    modifier = Modifier.height(50.dp)
-                ) {
-                    Icon(Icons.Rounded.Fingerprint, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Mở khóa bằng vân tay", fontWeight = FontWeight.Bold)
-                }
+                    height = 50.dp,
+                    cornerRadius = 16.dp
+                )
             }
         }
     }

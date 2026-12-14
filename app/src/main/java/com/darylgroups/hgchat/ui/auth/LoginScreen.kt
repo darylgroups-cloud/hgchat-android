@@ -13,7 +13,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -34,7 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -48,6 +46,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.darylgroups.hgchat.R
+import com.darylgroups.hgchat.ui.components.*
 import com.darylgroups.hgchat.ui.theme.*
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.UserProfileChangeRequest
@@ -76,10 +75,10 @@ fun LoginScreen(
 
     val infiniteTransition = rememberInfiniteTransition(label = "logo_halo")
     val haloScale by infiniteTransition.animateFloat(
-        initialValue = 0.94f,
+        initialValue = 0.95f,
         targetValue = 1.08f,
         animationSpec = infiniteRepeatable(
-            animation = tween(2200),
+            animation = tween(2400),
             repeatMode = RepeatMode.Reverse
         ),
         label = "halo_scale"
@@ -122,47 +121,40 @@ fun LoginScreen(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(HgAmbientBgBrush)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-    ) {
+    HgLiquidSmokeBackground(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .padding(horizontal = 22.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             Spacer(Modifier.height(8.dp))
 
+            // Đế huy hiệu carbon3 (.hg-carbon-medallion) đặt Logo vương miện HG
             Box(contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(126.dp)
+                        .size(134.dp)
                         .scale(haloScale)
                         .clip(CircleShape)
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    HgPrimarySky.copy(alpha = 0.28f),
-                                    HgGoldAccent.copy(alpha = 0.08f),
+                                    Color.White.copy(alpha = 0.18f),
+                                    HgPlatinum.copy(alpha = 0.06f),
                                     Color.Transparent
                                 )
                             )
                         )
                 )
-                Surface(
-                    shape = RoundedCornerShape(30.dp),
-                    color = HgSurfaceDark,
-                    border = BorderStroke(1.5.dp, HgGoldBorderBrush),
-                    modifier = Modifier
-                        .size(92.dp)
-                        .shadow(24.dp, RoundedCornerShape(30.dp), spotColor = HgPrimarySky)
+                HgCarbonMedallion(
+                    size = 94.dp,
+                    cornerRadius = 28.dp
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.logo),
@@ -170,7 +162,8 @@ fun LoginScreen(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(30.dp))
+                            .padding(5.dp)
+                            .clip(RoundedCornerShape(23.dp))
                     )
                 }
             }
@@ -180,18 +173,19 @@ fun LoginScreen(
                 text = "HG CHAT",
                 fontSize = 29.sp,
                 fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.2.sp
+                letterSpacing = 1.4.sp
             )
-            Spacer(Modifier.height(6.dp))
-            Surface(
-                color = HgAccentEmerald.copy(alpha = 0.12f),
-                shape = CircleShape,
-                border = BorderStroke(1.dp, HgAccentEmerald.copy(alpha = 0.3f))
+            Spacer(Modifier.height(8.dp))
+
+            // Huy hiệu E2EE kính khói trắng tinh tế
+            HgFrostedGlassSurface(
+                cornerRadius = 999.dp,
+                fillColor = Color(0xB813161C)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 5.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Shield,
@@ -201,7 +195,7 @@ fun LoginScreen(
                     )
                     Text(
                         text = "Nhắn tin & Gọi Video mã hóa đầu cuối",
-                        color = Color(0xFFA7F3D0),
+                        color = HgPlatinum,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -210,61 +204,27 @@ fun LoginScreen(
 
             Spacer(Modifier.height(24.dp))
 
-            Surface(
-                shape = RoundedCornerShape(30.dp),
-                color = HgSurfaceDark,
-                border = BorderStroke(1.dp, HgCardBorderBrush),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .shadow(18.dp, RoundedCornerShape(30.dp), spotColor = Color.Black)
+            // Đảo kính nổi Brushed Titanium (carbon4) + Kính khói trắng
+            HgTitaniumSurface(
+                cornerRadius = 28.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier
-                        .background(HgGlassTopBrush)
-                        .padding(22.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(HgBgDark)
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        listOf(false to "Đăng nhập", true to "Đăng ký").forEach { (regTab, label) ->
-                            val selected = isRegisterMode == regTab
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (selected) HgSurfaceElevated else Color.Transparent)
-                                    .clickable {
-                                        isRegisterMode = regTab
-                                        localError = ""
-                                    }
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (selected) HgPrimarySky else HgTextMuted,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 14.sp
-                                )
-                            }
-                        }
-                    }
+                Column(modifier = Modifier.padding(22.dp)) {
+                    // Rãnh chuyển Tab carbon3 (.hg-segmented) + Tab chọn carbon1 (.hg-tab-active)
+                    HgSegmentedControl(
+                        options = listOf("Đăng nhập", "Đăng ký"),
+                        selectedIndex = if (isRegisterMode) 1 else 0,
+                        onSelect = { idx ->
+                            isRegisterMode = (idx == 1)
+                            localError = ""
+                        },
+                        cornerRadius = 16.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                     Spacer(Modifier.height(18.dp))
 
-                    val fieldColors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = HgBgDark,
-                        unfocusedContainerColor = HgBgDark,
-                        focusedBorderColor = HgPrimarySky,
-                        unfocusedBorderColor = HgBorderSubtle,
-                        focusedLabelColor = HgPrimarySky,
-                        unfocusedLabelColor = HgTextMuted
-                    )
+                    val fieldColors = hgFrostedFieldColors()
 
                     AnimatedVisibility(
                         visible = isRegisterMode,
@@ -276,7 +236,7 @@ fun LoginScreen(
                                 value = displayName,
                                 onValueChange = { displayName = it },
                                 label = { Text("Tên hiển thị") },
-                                leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null, tint = HgPrimarySky) },
+                                leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null, tint = HgPlatinum) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                                 shape = RoundedCornerShape(16.dp),
@@ -291,7 +251,7 @@ fun LoginScreen(
                         value = email,
                         onValueChange = { email = it },
                         label = { Text("Email") },
-                        leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null, tint = HgPrimarySky) },
+                        leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null, tint = HgPlatinum) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Email,
@@ -308,7 +268,7 @@ fun LoginScreen(
                         value = password,
                         onValueChange = { password = it },
                         label = { Text("Mật khẩu") },
-                        leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = HgPrimarySky) },
+                        leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = HgPlatinum) },
                         trailingIcon = {
                             IconButton(onClick = { passwordVisible = !passwordVisible }) {
                                 Icon(
@@ -335,7 +295,7 @@ fun LoginScreen(
                             Spacer(Modifier.height(12.dp))
                             Surface(
                                 color = HgDangerRose.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(13.dp),
                                 border = BorderStroke(1.dp, HgDangerRose.copy(alpha = 0.35f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -351,38 +311,16 @@ fun LoginScreen(
 
                     Spacer(Modifier.height(20.dp))
 
-                    Button(
+                    // Nút hành động chính: carbon1 Forged Carbon (.hg-btn-primary)
+                    HgForgedPrimaryButton(
+                        text = if (isRegisterMode) "Tạo tài khoản mới" else "Đăng nhập ngay",
                         onClick = { submitAuth() },
                         enabled = !busy,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = HgPrimaryDeep),
-                        contentPadding = PaddingValues(0.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(HgOutgoingBubbleBrush),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (busy) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Text(
-                                    text = if (isRegisterMode) "Tạo tài khoản mới" else "Đăng nhập ngay",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                            }
-                        }
-                    }
+                        busy = busy,
+                        height = 52.dp,
+                        cornerRadius = 16.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                     Spacer(Modifier.height(16.dp))
 
@@ -401,39 +339,42 @@ fun LoginScreen(
 
                     Spacer(Modifier.height(16.dp))
 
-                    OutlinedButton(
-                        onClick = onGoogleSignInClick,
-                        enabled = !busy,
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, HgBorderSubtle),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = HgSurfaceElevated,
-                            contentColor = HgTextPrimary
-                        ),
+                    // Nút Secondary: Kính khói trắng thuần (không dính vân carbon)
+                    HgFrostedGlassSurface(
+                        cornerRadius = 16.dp,
+                        fillColor = Color(0x22FFFFFF),
+                        onClick = if (!busy) onGoogleSignInClick else null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(Color.White),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(HgPearl),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "G",
+                                    color = Color(0xFF0E1014),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 14.sp
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
                             Text(
-                                text = "G",
-                                color = Color(0xFF0284C7),
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 14.sp
+                                text = "Đăng nhập bằng Google",
+                                color = HgTextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "Đăng nhập bằng Google",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
                     }
                 }
             }

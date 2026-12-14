@@ -1,117 +1,55 @@
 package com.darylgroups.hgchat.ui.chat
-import com.darylgroups.hgchat.crypto.HgZeroKnowledgeE2ee
 
-import android.Manifest
 import android.content.ContentValues
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.location.LocationManager
-import android.media.MediaPlayer
-import android.media.MediaRecorder
-import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
-import android.provider.OpenableColumns
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.automirrored.rounded.PhoneCallback
-import androidx.compose.material.icons.automirrored.rounded.Reply
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
-import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.CameraAlt
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircleOutline
-import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.core.content.ContextCompat
-import androidx.work.WorkInfo
-import androidx.work.WorkManager
-import com.darylgroups.hgchat.data.api.HgApiClient
 import com.darylgroups.hgchat.data.api.*
-import com.darylgroups.hgchat.data.crypto.HgCryptoEngine
+import com.darylgroups.hgchat.data.api.HgApiClient
 import com.darylgroups.hgchat.data.model.ChatMessage
-import com.darylgroups.hgchat.data.model.ChatSummary
-import com.darylgroups.hgchat.data.ws.HgProtoSocket
-import com.darylgroups.hgchat.data.ws.HgRealtimeBus
-import com.darylgroups.hgchat.media.MediaUploadWorker
+import com.darylgroups.hgchat.ui.components.HgFrostedGlassSurface
 import com.darylgroups.hgchat.ui.theme.*
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
-import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.UUID
 
 internal fun savePreviewBitmapToGallery(context: Context, bitmap: Bitmap): Boolean {
     return runCatching {
@@ -206,7 +144,7 @@ internal fun MessageBubbleItem(
         if (showSenderName && message.senderName.isNotBlank()) {
             Text(
                 text = message.senderName,
-                color = HgPrimarySky,
+                color = HgPlatinum,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(start = 6.dp, bottom = 3.dp)
@@ -219,10 +157,10 @@ internal fun MessageBubbleItem(
         if (isCallPayload) {
             val (callTitle, callSub, isVideoCall) = remember(message.content) { parseCallMessage(message.content) }
             val metaLine = listOf(callSub, timeText).filter { it.isNotBlank() }.joinToString(" • ")
-            Surface(
-                color = HgSurfaceElevated,
-                shape = RoundedCornerShape(22.dp),
-                border = BorderStroke(1.dp, HgPrimarySky.copy(alpha = 0.22f)),
+            HgFrostedGlassSurface(
+                cornerRadius = 22.dp,
+                fillColor = if (isMine) Color(0xD9272B34) else HgGlassSmokeFill,
+                borderBrush = if (isMine) HgOutgoingQuartzBorderBrush else HgCardBorderBrush,
                 modifier = Modifier
                     .widthIn(min = 240.dp, max = 312.dp)
                     .clip(RoundedCornerShape(22.dp))
@@ -240,13 +178,14 @@ internal fun MessageBubbleItem(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(HgPrimarySky.copy(alpha = 0.16f)),
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = if (isVideoCall) Icons.Rounded.Videocam else Icons.AutoMirrored.Rounded.PhoneCallback,
                             contentDescription = null,
-                            tint = HgPrimarySky,
+                            tint = HgPearl,
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -271,14 +210,14 @@ internal fun MessageBubbleItem(
                     Surface(
                         onClick = { onCallbackClick(isVideoCall) },
                         shape = CircleShape,
-                        color = HgPrimarySky.copy(alpha = 0.18f)
+                        color = HgPearl
                     ) {
                         Text(
                             text = "Gọi lại",
-                            color = HgPrimarySky,
+                            color = Color(0xFF0A0C10),
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
                 }
@@ -292,14 +231,14 @@ internal fun MessageBubbleItem(
                     .widthIn(max = 280.dp)
                     .clip(bubbleShape)
                     .border(1.dp, HgBorderSubtle, bubbleShape)
-                    .background(HgSurfaceDark.copy(alpha = 0.72f))
+                    .background(Color(0xA613151B))
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 Text(
                     text = "Tin nhắn đã được thu hồi",
                     color = HgTextMuted,
                     fontSize = 13.5.sp,
-                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+                    fontStyle = FontStyle.Italic
                 )
             }
             return@Column
@@ -335,8 +274,12 @@ internal fun MessageBubbleItem(
                 modifier = Modifier
                     .widthIn(min = 175.dp, max = 265.dp)
                     .clip(bubbleShape)
-                    .border(1.dp, HgBorderSubtle, bubbleShape)
-                    .background(if (isMine) HgPrimaryDeep.copy(alpha = 0.35f) else HgSurfaceElevated)
+                    .border(
+                        width = 1.dp,
+                        brush = if (isMine) HgOutgoingQuartzBorderBrush else HgCardBorderBrush,
+                        shape = bubbleShape
+                    )
+                    .background(if (isMine) Color(0xCC282C35) else HgSurfaceElevated)
                     .combinedClickable(
                         onClick = {
                             if (thumbBmp == null && loadFailed) {
@@ -373,7 +316,7 @@ internal fun MessageBubbleItem(
                                 fontSize = 12.sp
                             )
                         } else {
-                            CircularProgressIndicator(color = HgPrimarySky, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(color = HgPearl, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                         }
                     }
                 }
@@ -395,7 +338,7 @@ internal fun MessageBubbleItem(
                 }
             }
             if (isSeen) {
-                Text("Đã xem", color = HgPrimarySky, fontSize = 10.sp, modifier = Modifier.padding(top = 3.dp, end = 4.dp))
+                Text("Đã xem", color = HgPlatinum, fontSize = 10.sp, modifier = Modifier.padding(top = 3.dp, end = 4.dp))
             }
             return@Column
         }
@@ -405,10 +348,10 @@ internal fun MessageBubbleItem(
             Surface(
                 onClick = { onOpenLocation(message.content) },
                 shape = bubbleShape,
-                color = if (isMine) Color(0xFF0C2744) else HgSurfaceElevated,
+                color = if (isMine) Color(0xE0282C36) else Color(0xD915181F),
                 border = BorderStroke(
                     1.dp,
-                    if (isMine) HgPrimarySky.copy(alpha = 0.45f) else HgBorderSubtle
+                    if (isMine) HgOutgoingQuartzBorderBrush else HgCardBorderBrush
                 ),
                 modifier = Modifier.width(268.dp)
             ) {
@@ -417,24 +360,24 @@ internal fun MessageBubbleItem(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(112.dp)
-                            .background(Color(0xFF081224)),
+                            .background(Color(0xFF0A0C10)),
                         contentAlignment = Alignment.Center
                     ) {
-                        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
                             val step = 22.dp.toPx()
-                            val gridColor = Color(0xFF38BDF8).copy(alpha = 0.14f)
+                            val gridColor = Color.White.copy(alpha = 0.08f)
                             var x = step
                             while (x < size.width) {
-                                drawLine(gridColor, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, size.height), 1f)
+                                drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), 1f)
                                 x += step
                             }
                             var y = step
                             while (y < size.height) {
-                                drawLine(gridColor, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), 1f)
+                                drawLine(gridColor, Offset(0f, y), Offset(size.width, y), 1f)
                                 y += step
                             }
                             drawCircle(
-                                color = Color(0xFF38BDF8).copy(alpha = 0.16f),
+                                color = Color.White.copy(alpha = 0.12f),
                                 radius = 34.dp.toPx(),
                                 center = center
                             )
@@ -442,16 +385,16 @@ internal fun MessageBubbleItem(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Surface(
                                 shape = CircleShape,
-                                color = Color(0xFFE11D48),
+                                color = HgPearl,
                                 border = BorderStroke(2.dp, Color.White),
-                                shadowElevation = 4.dp,
+                                shadowElevation = 6.dp,
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Rounded.LocationOn,
                                         contentDescription = null,
-                                        tint = Color.White,
+                                        tint = Color(0xFF0A0C10),
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -460,7 +403,7 @@ internal fun MessageBubbleItem(
                         if (locInfo != null) {
                             Surface(
                                 shape = CircleShape,
-                                color = Color(0xCC050B16),
+                                color = Color(0xCC090B0F),
                                 border = BorderStroke(1.dp, HgBorderSubtle),
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
@@ -468,7 +411,7 @@ internal fun MessageBubbleItem(
                             ) {
                                 Text(
                                     text = locInfo.coordsText,
-                                    color = HgPrimarySky,
+                                    color = HgPlatinum,
                                     fontSize = 10.sp,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
@@ -496,7 +439,7 @@ internal fun MessageBubbleItem(
                         ) {
                             Text(
                                 text = "Mở bản đồ & Chỉ đường",
-                                color = HgPrimarySky,
+                                color = HgPearl,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -507,7 +450,7 @@ internal fun MessageBubbleItem(
                                         Icon(
                                             imageVector = Icons.Rounded.DoneAll,
                                             contentDescription = null,
-                                            tint = if (isSeen) HgPrimarySky else HgTextMuted,
+                                            tint = if (isSeen) HgPearl else HgTextMuted,
                                             modifier = Modifier.size(13.dp)
                                         )
                                     }
@@ -518,7 +461,7 @@ internal fun MessageBubbleItem(
                 }
             }
             if (isSeen) {
-                Text("Đã xem", color = HgPrimarySky, fontSize = 10.sp, modifier = Modifier.padding(top = 3.dp, end = 4.dp))
+                Text("Đã xem", color = HgPlatinum, fontSize = 10.sp, modifier = Modifier.padding(top = 3.dp, end = 4.dp))
             }
             return@Column
         }
@@ -531,15 +474,12 @@ internal fun MessageBubbleItem(
             else -> message.content
         }
 
+        // Bong bóng tin gửi đi: Kính thạch anh khói trắng sáng viền phản quang nổi bật trên nền tối
+        // Bong bóng tin nhận: Kính khói sẫm tách biệt rõ ràng
         Box(
             modifier = Modifier
                 .widthIn(max = 298.dp)
                 .clip(bubbleShape)
-                .border(
-                    width = if (isMine) 0.dp else 1.dp,
-                    color = if (isMine) Color.Transparent else HgBorderSubtle,
-                    shape = bubbleShape
-                )
                 .combinedClickable(
                     onClick = {
                         when {
@@ -551,18 +491,35 @@ internal fun MessageBubbleItem(
                     onLongClick = onLongPress
                 )
                 .background(if (isMine) HgOutgoingBubbleBrush else HgIncomingBubbleBrush)
+                .background(
+                    if (isMine) {
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0x36FFFFFF), Color(0x0EFFFFFF), Color(0x05FFFFFF))
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0x14FFFFFF), Color.Transparent)
+                        )
+                    }
+                )
+                .border(
+                    width = if (isMine) 1.15.dp else 1.dp,
+                    brush = if (isMine) HgOutgoingQuartzBorderBrush else HgCardBorderBrush,
+                    shape = bubbleShape
+                )
                 .padding(horizontal = 15.dp, vertical = 11.dp)
         ) {
             Column {
                 if (repliedMessage != null) {
                     Surface(
-                        color = Color.Black.copy(alpha = 0.24f),
+                        color = if (isMine) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.28f),
                         shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.16f)),
                         modifier = Modifier.padding(bottom = 6.dp)
                     ) {
                         Text(
                             text = repliedMessage.content,
-                            color = Color.White.copy(alpha = 0.88f),
+                            color = Color.White.copy(alpha = 0.90f),
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -577,7 +534,8 @@ internal fun MessageBubbleItem(
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.18f)),
+                                .background(Color.White.copy(alpha = if (isMine) 0.22f else 0.12f))
+                                .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -606,7 +564,7 @@ internal fun MessageBubbleItem(
                                 Spacer(Modifier.height(5.dp))
                                 LinearProgressIndicator(
                                     progress = { if (isAudioPlaying) audioProgress else 0f },
-                                    color = if (isMine) Color.White else HgPrimarySky,
+                                    color = HgPearl,
                                     trackColor = Color.White.copy(alpha = 0.22f),
                                     modifier = Modifier
                                         .width(136.dp)
@@ -635,7 +593,7 @@ internal fun MessageBubbleItem(
                         if (timeText.isNotEmpty()) {
                             Text(
                                 text = timeText,
-                                color = if (isMine) Color.White.copy(alpha = 0.85f) else HgTextMuted,
+                                color = if (isMine) Color.White.copy(alpha = 0.82f) else HgTextMuted,
                                 fontSize = 10.sp
                             )
                         }
@@ -643,7 +601,7 @@ internal fun MessageBubbleItem(
                             Icon(
                                 imageVector = Icons.Rounded.DoneAll,
                                 contentDescription = null,
-                                tint = if (isSeen) Color(0xFFBAE6FD) else Color.White.copy(alpha = 0.85f),
+                                tint = if (isSeen) Color.White else Color.White.copy(alpha = 0.68f),
                                 modifier = Modifier.size(13.dp)
                             )
                         }
@@ -655,7 +613,7 @@ internal fun MessageBubbleItem(
         if (isSeen) {
             Text(
                 text = "Đã xem",
-                color = HgPrimarySky,
+                color = HgPlatinum,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(top = 3.dp, end = 4.dp)
@@ -669,7 +627,7 @@ internal fun MessageBubbleItem(
             ) {
                 reactionsList.forEach { (emo, count) ->
                     Surface(
-                        color = HgSurfaceDark,
+                        color = HgGlassSmokeFill,
                         shape = CircleShape,
                         border = BorderStroke(1.dp, HgBorderSubtle)
                     ) {
@@ -685,7 +643,6 @@ internal fun MessageBubbleItem(
         }
     }
 }
-
 
 internal data class HgParsedLocation(
     val lat: Double,
@@ -715,7 +672,6 @@ internal fun parseHgLocationPayload(raw: String): HgParsedLocation? {
     }
     return null
 }
-
 
 internal fun saveDecryptedFileToDownloads(context: android.content.Context, srcFile: File): Boolean {
     return runCatching {
