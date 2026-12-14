@@ -859,17 +859,27 @@ fun ChatRoomScreen(
                         }
                     }
                     "e2ee_key_request" -> {
-                        if (pkt.optString("sender_id") != currentUserId) {
+                        val sDev = pkt.optString("sender_device_id")
+                        val isOther = if (sDev.isNotBlank()) sDev != apiClient.currentDeviceId() else pkt.optString("sender_id") != currentUserId
+                        if (isOther) {
                             scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                val synced = apiClient.ensureChatE2eeReady(chat.id, forceResync = true)
+                                val synced = apiClient.respondToPeerKeyRequest(chat.id)
                                 if (synced) {
-                                    socketRef?.sendJson(HgCryptoEngine.OP_EPHEMERAL, org.json.JSONObject().put("type", "e2ee_key_updated").put("chat_id", chat.id))
+                                    socketRef?.sendJson(
+                                        HgCryptoEngine.OP_EPHEMERAL,
+                                        org.json.JSONObject()
+                                            .put("type", "e2ee_key_updated")
+                                            .put("chat_id", chat.id)
+                                            .put("sender_device_id", apiClient.currentDeviceId())
+                                    )
                                 }
                             }
                         }
                     }
                     "e2ee_key_updated" -> {
-                        if (pkt.optString("sender_id") != currentUserId) {
+                        val sDev = pkt.optString("sender_device_id")
+                        val isOther = if (sDev.isNotBlank()) sDev != apiClient.currentDeviceId() else pkt.optString("sender_id") != currentUserId
+                        if (isOther) {
                             scope.launch {
                                 apiClient.ensureChatE2eeReady(chat.id, forceResync = false)
                                 e2eeVerified = apiClient.getRoomE2eeStatus(chat.id) == "verified"
@@ -960,9 +970,13 @@ fun ChatRoomScreen(
                     scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                         apiClient.rotateChatE2eeKey(chat.id)
                     }
-                } else if (ev == "e2ee_key_request" && targetChatId == chat.id && pkt.optString("sender_id") != currentUserId) {
-                    scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                        apiClient.ensureChatE2eeReady(chat.id, forceResync = true)
+                } else if (ev == "e2ee_key_request" && targetChatId == chat.id) {
+                    val sDev = pkt.optString("sender_device_id")
+                    val isOther = if (sDev.isNotBlank()) sDev != apiClient.currentDeviceId() else pkt.optString("sender_id") != currentUserId
+                    if (isOther) {
+                        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            apiClient.respondToPeerKeyRequest(chat.id)
+                        }
                     }
                 }
             }

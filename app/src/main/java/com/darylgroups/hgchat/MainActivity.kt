@@ -462,7 +462,7 @@ class MainActivity : AppCompatActivity() {
                             }
                         )
                     } else {
-                        // ForegroundIncomingCallDialog
+                        // ForegroundIncomingCallDialog (đồng bộ cùng Composable với CallRingActivity)
                         val fgPrompt = incomingCallPromptState
                         if (fgPrompt != null && activeCallState == null) {
                             androidx.compose.ui.window.Dialog(
@@ -473,88 +473,31 @@ class MainActivity : AppCompatActivity() {
                                     dismissOnClickOutside = false
                                 )
                             ) {
-                                androidx.compose.foundation.layout.Box(
-                                    modifier = androidx.compose.ui.Modifier
-                                        .fillMaxSize()
-                                        .background(androidx.compose.ui.graphics.Color(0xFA020617)),
-                                    contentAlignment = androidx.compose.ui.Alignment.Center
-                                ) {
-                                    androidx.compose.foundation.layout.Column(
-                                        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
-                                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp),
-                                        modifier = androidx.compose.ui.Modifier.padding(24.dp)
-                                    ) {
-                                        androidx.compose.material3.Surface(
-                                            shape = androidx.compose.foundation.shape.CircleShape,
-                                            color = androidx.compose.ui.graphics.Color(0xFF0F172A),
-                                            border = androidx.compose.foundation.BorderStroke(2.dp, androidx.compose.ui.graphics.Color(0xFF38BDF8)),
-                                            modifier = androidx.compose.ui.Modifier.size(112.dp)
-                                        ) {
-                                            androidx.compose.foundation.layout.Box(contentAlignment = androidx.compose.ui.Alignment.Center) {
-                                                androidx.compose.material3.Text(
-                                                    text = fgPrompt.callerName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "H",
-                                                    color = androidx.compose.ui.graphics.Color.White,
-                                                    fontSize = 40.sp,
-                                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
-                                                )
-                                            }
-                                        }
-                                        androidx.compose.material3.Text(
-                                            text = fgPrompt.callerName,
-                                            color = androidx.compose.ui.graphics.Color.White,
-                                            fontSize = 26.sp,
-                                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                                com.darylgroups.hgchat.call.HgIncomingCallScreen(
+                                    callerName = fgPrompt.callerName,
+                                    isVideo = fgPrompt.video,
+                                    isGroup = fgPrompt.isGroup,
+                                    onDecline = {
+                                        val p = fgPrompt
+                                        incomingCallPromptState = null
+                                        HgCallNotifier.cancelCall(this@MainActivity, p.chatId, p.callId, markMissed = false)
+                                        HgWebBridge(this@MainActivity, tokenStore).notifyCallDeclined(p.chatId, p.callId)
+                                    },
+                                    onAnswer = {
+                                        val p = fgPrompt
+                                        incomingCallPromptState = null
+                                        HgCallNotifier.markCallAnswered(this@MainActivity, p.chatId, p.callId)
+                                        requestAndStartCall(
+                                            ActiveCallSession(
+                                                chatId = p.chatId,
+                                                video = p.video,
+                                                callId = p.callId,
+                                                autoAnswer = true,
+                                                isGroup = p.isGroup
+                                            )
                                         )
-                                        androidx.compose.material3.Text(
-                                            text = if (fgPrompt.video) "Cuộc gọi video đến..." else "Cuộc gọi thoại đến...",
-                                            color = androidx.compose.ui.graphics.Color(0xFF38BDF8),
-                                            fontSize = 16.sp
-                                        )
-                                        androidx.compose.foundation.layout.Row(
-                                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(44.dp),
-                                            modifier = androidx.compose.ui.Modifier.padding(top = 32.dp)
-                                        ) {
-                                            androidx.compose.material3.Surface(
-                                                onClick = {
-                                                    val p = fgPrompt
-                                                    incomingCallPromptState = null
-                                                    HgCallNotifier.cancelCall(this@MainActivity, p.chatId, p.callId, markMissed = false)
-                                                    HgWebBridge(this@MainActivity, tokenStore).notifyCallDeclined(p.chatId, p.callId)
-                                                },
-                                                shape = androidx.compose.foundation.shape.CircleShape,
-                                                color = androidx.compose.ui.graphics.Color(0xFFE11D48),
-                                                modifier = androidx.compose.ui.Modifier.size(74.dp)
-                                            ) {
-                                                androidx.compose.foundation.layout.Box(contentAlignment = androidx.compose.ui.Alignment.Center) {
-                                                    androidx.compose.material3.Text("✕", color = androidx.compose.ui.graphics.Color.White, fontSize = 28.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                                                }
-                                            }
-                                            androidx.compose.material3.Surface(
-                                                onClick = {
-                                                    val p = fgPrompt
-                                                    incomingCallPromptState = null
-                                                    HgCallNotifier.markCallAnswered(this@MainActivity, p.chatId, p.callId)
-                                                    requestAndStartCall(
-                                                        ActiveCallSession(
-                                                            chatId = p.chatId,
-                                                            video = p.video,
-                                                            callId = p.callId,
-                                                            autoAnswer = true,
-                                                            isGroup = p.isGroup
-                                                        )
-                                                    )
-                                                },
-                                                shape = androidx.compose.foundation.shape.CircleShape,
-                                                color = androidx.compose.ui.graphics.Color(0xFF10B981),
-                                                modifier = androidx.compose.ui.Modifier.size(74.dp)
-                                            ) {
-                                                androidx.compose.foundation.layout.Box(contentAlignment = androidx.compose.ui.Alignment.Center) {
-                                                    androidx.compose.material3.Text("✓", color = androidx.compose.ui.graphics.Color.White, fontSize = 28.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                                                }
-                                            }
-                                        }
                                     }
-                                }
+                                )
                             }
                         }
                         var selectedChat by remember { mutableStateOf<ChatSummary?>(null) }
@@ -651,9 +594,23 @@ class MainActivity : AppCompatActivity() {
                                         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                                             apiClient.rotateChatE2eeKey(cid)
                                         }
-                                    } else if (ev == "e2ee_key_request" && cid.isNotEmpty() && pkt.optString("sender_id") != currentUserIdState) {
-                                        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                                            apiClient.ensureChatE2eeReady(cid, forceResync = true)
+                                    } else if (ev == "e2ee_key_request" && cid.isNotEmpty()) {
+                                        val sDev = pkt.optString("sender_device_id")
+                                        val isOther = if (sDev.isNotBlank()) sDev != tokenStore.getOrCreateDeviceId() else pkt.optString("sender_id") != currentUserIdState
+                                        if (isOther) {
+                                            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                                                apiClient.respondToPeerKeyRequest(cid)
+                                            }
+                                        }
+                                    } else if (ev == "e2ee_key_updated" && cid.isNotEmpty()) {
+                                        val sDev = pkt.optString("sender_device_id")
+                                        val isOther = if (sDev.isNotBlank()) sDev != tokenStore.getOrCreateDeviceId() else pkt.optString("sender_id") != currentUserIdState
+                                        if (isOther) {
+                                            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                                                if (apiClient.ensureChatE2eeReady(cid, forceResync = false)) {
+                                                    HgRealtimeBus.notifyChatUpdated(cid)
+                                                }
+                                            }
                                         }
                                     }
                                     if (cid.isNotEmpty()) {
@@ -1222,7 +1179,7 @@ private fun NativeWebRtcCallOverlay(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
-                    setBackgroundColor(AndroidColor.parseColor("#060B19"))
+                    setBackgroundColor(AndroidColor.parseColor("#07080A"))
                     keepScreenOn = true
                     setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
                     val cleanUa = settings.userAgentString.replace("; wv", "")
@@ -1274,19 +1231,19 @@ private fun NativeWebRtcCallOverlay(
                                         var st = document.createElement('style');
                                         st.id = 'hg-native-call-theme';
                                         st.textContent = [
-                                          'html,body,#root{background:#050912!important;}',
-                                          '.fixed.inset-0{background:#050912!important;}',
-                                          '[class*="bg-\\[\\#020617\\]"],[class*="bg-[#020617]"]{background-color:#050912!important;}',
-                                          '[class*="bg-slate-950"]{background-color:rgba(5,9,18,0.92)!important;}',
+                                          'html,body,#root{background:#07080A!important;}',
+                                          '.fixed.inset-0{background:#07080A!important;}',
+                                          '[class*="bg-\\[\\#020617\\]"],[class*="bg-[#020617]"]{background-color:#07080A!important;}',
+                                          '[class*="bg-slate-950"]{background-color:rgba(7,8,10,0.92)!important;}',
                                           '.absolute.top-0{backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);}',
                                           '.absolute.bottom-0{backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);}',
                                           'button{border-radius:16px!important;transition:transform .15s ease,opacity .15s ease;}',
                                           'button:active{transform:scale(0.96);opacity:0.92;}',
                                           'button[class*="rounded-full"]{border-radius:9999px!important;}',
                                           'button[class*="bg-rose"],button[class*="bg-emerald"]{box-shadow:0 8px 24px -6px rgba(0,0,0,0.45)!important;}',
-                                          'video{background:#0A1220!important;border-radius:0!important;}',
+                                          'video{background:#111318!important;border-radius:0!important;}',
                                           'video[class*="object-"]{border-radius:0!important;}',
-                                          'video[muted],video[class*="absolute"]{border-radius:14px!important;border:1px solid rgba(56,189,248,0.28)!important;box-shadow:0 8px 28px -8px rgba(0,0,0,0.55)!important;}',
+                                          'video[muted],video[class*="absolute"]{border-radius:14px!important;border:1px solid rgba(255,255,255,0.24)!important;box-shadow:0 8px 28px -8px rgba(0,0,0,0.55)!important;}',
                                           '.ai-neon-pill{border-radius:9999px!important;}',
                                           '.ai-neon-text{-webkit-background-clip:text!important;background-clip:text!important;}',
                                           '[class*="bg-amber-500"]{border-radius:9999px!important;}',
@@ -1332,7 +1289,7 @@ private fun NativeWebRtcCallOverlay(
                     val bootstrapHtml = """
                         <!doctype html>
                         <html><head><meta charset="utf-8"></head>
-                        <body style="background:#060B19;margin:0;">
+                        <body style="background:#07080A;margin:0;">
                         <script>
                           window.__IS_HG_ANDROID__ = true;
                           try {

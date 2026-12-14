@@ -100,22 +100,33 @@ class EncryptedTokenStore(context: Context) {
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
             )
         }
-        return try {
-            build()
+        try {
+            return build()
         } catch (_: Exception) {
-            purgeLegacyPlaintextVault(ctx, "hgchat_secure_vault")
-            runCatching {
-                val ks = java.security.KeyStore.getInstance("AndroidKeyStore")
-                ks.load(null)
-                if (ks.containsAlias(MasterKey.DEFAULT_MASTER_KEY_ALIAS)) {
-                    ks.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
-                }
-            }
+            // Thử lại 1 nhịp ngắn phòng trường hợp Android Keystore vừa khởi động lại sau khi cập nhật app
+            runCatching { Thread.sleep(60L) }
             try {
-                build()
+                return build()
             } catch (_: Exception) {
-                // Tuyệt đối không ghi token / khóa SQLCipher / PIN xuống file plaintext trên ổ đĩa
-                createVolatileMemoryPrefs()
+                // Chỉ xóa file prefs của token store trước; giữ nguyên MasterKey để không làm mất khóa E2EE
+                purgeLegacyPlaintextVault(ctx, "hgchat_secure_vault")
+                try {
+                    return build()
+                } catch (_: Exception) {
+                    runCatching {
+                        val ks = java.security.KeyStore.getInstance("AndroidKeyStore")
+                        ks.load(null)
+                        if (ks.containsAlias(MasterKey.DEFAULT_MASTER_KEY_ALIAS)) {
+                            ks.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+                        }
+                    }
+                    return try {
+                        build()
+                    } catch (_: Exception) {
+                        // Tuyệt đối không ghi token / khóa SQLCipher / PIN xuống file plaintext trên ổ đĩa
+                        createVolatileMemoryPrefs()
+                    }
+                }
             }
         }
     }

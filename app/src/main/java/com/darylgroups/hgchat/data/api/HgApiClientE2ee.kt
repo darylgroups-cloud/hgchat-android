@@ -334,7 +334,7 @@ suspend fun HgApiClient.ensureChatE2eeReady(
             }
 
             if (root.optBoolean("has_existing_room_key", false)) {
-                lastE2eeError = "Đang chờ đồng bộ khóa E2EE từ thiết bị khác"
+                lastE2eeError = "Thiết bị này chưa có khóa phòng — đang chờ thiết bị khác đồng bộ hoặc khôi phục bằng mã HGK1-"
                 return@withContext false
             }
 
@@ -428,4 +428,55 @@ suspend fun HgApiClient.uploadCloudKeyVault(payload: JSONObject): JSONObject? = 
             JSONObject(res.body?.string().orEmpty())
         }
     }.getOrNull()
+}
+
+fun HgApiClient.currentDeviceId(): String = store.getOrCreateDeviceId()
+
+suspend fun HgApiClient.respondToPeerKeyRequest(chatId: String): Boolean = withContext(Dispatchers.IO) {
+    val ctx = appContext() ?: return@withContext false
+    syncedRoomPeersSession.removeAll { it.startsWith("$chatId:") }
+    val curVer = HgZeroKnowledgeE2ee.getCurrentRoomVersion(chatId)
+    val cached = HgZeroKnowledgeE2ee.getCachedRoomKey(ctx, chatId, curVer)
+    if (cached != null) {
+        syncPeerEnvelopesIfNeeded(ctx, chatId, cached, curVer, force = true)
+        return@withContext true
+    }
+    ensureChatE2eeReady(chatId, forceResync = false)
+}
+
+data class ResyncE2eeReport(
+    val identityRegistered: Boolean,
+    val totalRooms: Int,
+    val syncedRooms: Int,
+    val pendingRooms: Int,
+    val hasCloudVault: Boolean,
+    val vaultRoomCount: Int
+)
+
+suspend fun HgApiClient.resyncAllChatsE2eeKeys(ctx: Context): ResyncE2eeReport = withContext(Dispatchers.IO) {
+    syncedRoomPeersSession.clear()
+    ensureIdentityPublicKeySynced(ctx, force = true)
+    val keyInfo = fetchE2eeKeyBackupInfo()
+    val identityOk = !keyInfo?.optString("public_key").isNullOrBlank()
+
+    val cloudVault = fetchCloudKeyVault()
+    val hasVault = cloudVault != null && !cloudVault.optString("encrypted_vault").isNullOrBlank()
+    val vaultCount = cloudVault?.optInt("room_count", 0) ?: 0
+
+    val chats = runCatching { fetchChats() }.getOrDefault(emptyList())
+    var synced = 0
+    var pending = 0
+    for (chat in chats) {
+        val ok = ensureChatE2eeReady(chat.id, forceResync = false)
+        if (ok) synced += 1 else pending += 1
+    }
+
+    ResyncE2eeReport(
+        identityRegistered = identityOk,
+        totalRooms = chats.size,
+        syncedRooms = synced,
+        pendingRooms = pending,
+        hasCloudVault = hasVault,
+        vaultRoomCount = vaultCount
+    )
 }

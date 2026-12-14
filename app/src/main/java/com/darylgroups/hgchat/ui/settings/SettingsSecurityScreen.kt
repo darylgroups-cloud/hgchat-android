@@ -104,6 +104,7 @@ fun SettingsSecurityScreen(
     var vaultHasBackup by remember { mutableStateOf(false) }
     var vaultRoomCount by remember { mutableStateOf(0) }
     var vaultPassphrase by remember { mutableStateOf("") }
+    var needsVaultRestoreHint by remember { mutableStateOf("") }
     var vaultBusy by remember { mutableStateOf(false) }
     val vaultClipboard = LocalClipboardManager.current
 
@@ -579,21 +580,36 @@ fun SettingsSecurityScreen(
                                 if (resyncingE2ee) return@OutlinedButton
                                 scope.launch {
                                     resyncingE2ee = true
-                                    notice = "Đang xóa cache khóa phiên & đồng bộ lại E2EE..."
-                                    val syncedOk = runCatching {
-                                        HgZeroKnowledgeE2ee.resetAllRoomRatchetAndKeys(context)
-                                        apiClient.ensureIdentityPublicKeySynced(context, force = true)
-                                        val keyInfo = apiClient.fetchE2eeKeyBackupInfo()
-                                        val hasServerPub = !keyInfo?.optString("public_key").isNullOrBlank()
-                                        e2eeBackupExists = hasServerPub
-                                        HgRealtimeBus.notifyChatUpdated(HgRealtimeBus.activeChatId)
-                                        hasServerPub
-                                    }.getOrDefault(false)
+                                    notice = "Đang kiểm tra và đồng bộ khóa phòng E2EE..."
+                                    val report = runCatching {
+                                        apiClient.resyncAllChatsE2eeKeys(context)
+                                    }.getOrNull()
                                     resyncingE2ee = false
-                                    notice = if (syncedOk) {
-                                        "Đã đồng bộ lại khóa E2EE! Các phòng chat sẽ tự giải mã lại."
+                                    if (report == null || !report.identityRegistered) {
+                                        notice = "Chưa kết nối được máy chủ E2EE. Vui lòng kiểm tra mạng và thử lại."
                                     } else {
-                                        "Đã xóa cache khóa phiên cục bộ. Khóa định danh sẽ tự đồng bộ khi có kết nối mạng."
+                                        e2eeBackupExists = report.identityRegistered
+                                        vaultHasBackup = report.hasCloudVault
+                                        if (report.vaultRoomCount > 0) vaultRoomCount = report.vaultRoomCount
+                                        HgRealtimeBus.notifyChatUpdated(HgRealtimeBus.activeChatId)
+                                        when {
+                                            report.pendingRooms == 0 -> {
+                                                needsVaultRestoreHint = ""
+                                                notice = if (report.totalRooms > 0) {
+                                                    "Đã đồng bộ khóa E2EE cho ${report.syncedRooms}/${report.totalRooms} phòng chat!"
+                                                } else {
+                                                    "Khóa định danh thiết bị đã đồng bộ sẵn sàng."
+                                                }
+                                            }
+                                            report.hasCloudVault -> {
+                                                needsVaultRestoreHint = "Còn ${report.pendingRooms}/${report.totalRooms} phòng chưa có khóa trên thiết bị này. Đã gửi yêu cầu sang thiết bị khác; nếu thiết bị cũ không online, hãy nhập mã HGK1- bên dưới để khôi phục ngay tin cũ."
+                                                notice = "Cần nhập mã HGK1- bên dưới để khôi phục ${report.pendingRooms} phòng chat cũ."
+                                            }
+                                            else -> {
+                                                needsVaultRestoreHint = "Còn ${report.pendingRooms}/${report.totalRooms} phòng chưa có khóa (tài khoản chưa có bản sao lưu HGK1-). Hãy mở HG CHAT trên thiết bị cũ đang đăng nhập để tự động chuyển khóa sang."
+                                                notice = "Đã gửi yêu cầu khóa sang thiết bị cũ (${report.pendingRooms} phòng đang chờ)."
+                                            }
+                                        }
                                     }
                                 }
                             },
@@ -655,6 +671,22 @@ fun SettingsSecurityScreen(
                             color = HgTextMuted,
                             fontSize = 12.sp
                         )
+                        if (needsVaultRestoreHint.isNotBlank()) {
+                            Surface(
+                                color = HgGlassInputFill,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, HgBorderSpecular),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = needsVaultRestoreHint,
+                                    color = HgPearl,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
                         OutlinedTextField(
                             value = vaultPassphrase,
                             onValueChange = { vaultPassphrase = it },
@@ -756,6 +788,7 @@ fun SettingsSecurityScreen(
                                         }
                                         vaultBusy = false
                                         result.onSuccess { count ->
+                                            needsVaultRestoreHint = ""
                                             notice = "Đã khôi phục thành công $count khóa phòng! Tin cũ sẽ tự giải mã ngay."
                                         }.onFailure { err ->
                                             notice = err.message ?: "Không thể khôi phục khóa E2EE."

@@ -195,6 +195,16 @@ object HgZeroKnowledgeE2ee {
         )
     }
 
+    private fun deletePrefsOnly(appCtx: Context, prefsName: String) {
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                appCtx.deleteSharedPreferences(prefsName)
+            } else {
+                appCtx.getSharedPreferences(prefsName, Context.MODE_PRIVATE).edit().clear().commit()
+            }
+        }
+    }
+
     private fun prefs(context: Context): SharedPreferences {
         cachedSecurePrefs?.let { return it }
         synchronized(this) {
@@ -203,14 +213,24 @@ object HgZeroKnowledgeE2ee {
             val resolved = try {
                 createEncryptedPrefs(appCtx, SECURE_PREFS_NAME)
             } catch (_: Exception) {
-                resetCorruptedMasterKeyAndPrefs(appCtx, SECURE_PREFS_NAME)
+                runCatching { Thread.sleep(60L) }
                 try {
                     createEncryptedPrefs(appCtx, SECURE_PREFS_NAME)
-                } catch (fatal: Exception) {
-                    throw IllegalStateException(
-                        "Android Keystore không khả dụng — từ chối lưu khóa E2EE dưới dạng không mã hóa.",
-                        fatal
-                    )
+                } catch (_: Exception) {
+                    deletePrefsOnly(appCtx, SECURE_PREFS_NAME)
+                    try {
+                        createEncryptedPrefs(appCtx, SECURE_PREFS_NAME)
+                    } catch (_: Exception) {
+                        resetCorruptedMasterKeyAndPrefs(appCtx, SECURE_PREFS_NAME)
+                        try {
+                            createEncryptedPrefs(appCtx, SECURE_PREFS_NAME)
+                        } catch (fatal: Exception) {
+                            throw IllegalStateException(
+                                "Android Keystore không khả dụng — từ chối lưu khóa E2EE dưới dạng không mã hóa.",
+                                fatal
+                            )
+                        }
+                    }
                 }
             }
 
